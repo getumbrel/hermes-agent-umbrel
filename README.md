@@ -115,6 +115,16 @@ permissions:
 
 umbrelOS then maps `/dev/dri` (and `/dev/kfd` for ROCm) with the owning host groups, and on hosts with NVIDIA's container toolkit it reserves the NVIDIA GPUs with `NVIDIA_DRIVER_CAPABILITIES=all`. The toolkit supplies NVIDIA's driver libraries, including CUDA and Vulkan, so the image does not bundle them. Apps without the permission run local models on the CPU as before.
 
+## Memory for local models
+
+On a CPU or integrated graphics, a local model lives in system RAM beside every other app. `patch-umbrel-local-memory.py` makes Hermes size it to the memory that's free, where upstream sizes it to the memory installed:
+
+- A model's context window is sized to what's free when it starts (80% of it, never below Hermes's 64K floor), and grows again once memory frees up.
+- Free memory is read inside the container's memory limit, when it has one.
+- What ZFS's cache (the ARC) would give back counts as free, down to the cache's floor. Linux books the ARC as used, so on a machine with a ZFS pool `MemAvailable` can read 2 GB while ZFS holds 8 GB it hands back as soon as a program needs it ([openzfs/zfs#10255](https://github.com/openzfs/zfs/issues/10255)). Not where `/proc/meminfo` is a container's own (lxcfs).
+
+Murmur's model suggestions read the same free memory (`/api/local-models/hardware`). The tests run on the image's own Python (`tests/test_umbrel_local_memory.py`).
+
 ## License
 
 MIT

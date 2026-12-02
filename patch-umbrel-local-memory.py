@@ -9,12 +9,17 @@ Umbrel with 16 GB and ~3 GB free, Qwen3.5 2B launches at its native 256K window.
 llama.cpp zeroes the whole q8 KV cache up front, so the server holds ~3.6 GB before the
 first token and the kernel kills it (and Hermes) mid-turn.
 
-Two changes, both in hermes_cli/local_runtime/hardware.py:
+Three changes, all in hermes_cli/local_runtime/hardware.py:
 
 1. Free RAM is read through the container's cgroup limit as well as
    /proc/meminfo, which inside Docker reports the host's memory, not the
    container's.
-2. launch_budget() answers for Linux unified memory too: what's free now plus
+2. Free RAM counts what ZFS's cache (the ARC) would give back. Linux books the
+   ARC as used, so MemAvailable leaves it out, though ZFS hands it back under
+   memory pressure the way the kernel drops its page cache. On a 16 GB Umbrel
+   Pro with a ZFS pool, the ARC held 7.8 GB while MemAvailable read 2.1 GB, and
+   no model fit (getumbrel/murmur#60, openzfs/zfs#10255).
+3. launch_budget() answers for Linux unified memory too: what's free now plus
    what the outgoing server frees, less the same 20% headroom probe_budget() keeps.
    context_policy.fit_to_free_memory() then narrows the window, never below
    Hermes's 64K floor, exactly as it already does for graphics cards. The idle
@@ -78,22 +83,55 @@ CGROUP_HELPER = '''def _cgroup_ram_limit() -> tuple[int, int] | None:
 
 
 '''
+
+# 2. ZFS's cache counts as free.
+ZFS_HELPER = '''_ZFS_ARCSTATS = Path("/proc/spl/kstat/zfs/arcstats")
+_MOUNTINFO = Path("/proc/self/mountinfo")
+
+
+def _zfs_arc_reclaimable() -> int:
+    """What ZFS's cache (the ARC) would give back if programs needed the memory, or 0 without ZFS.
+
+    Linux books the ARC as used, so MemAvailable leaves it out, yet ZFS shrinks it under memory
+    pressure the way the kernel drops its page cache, down to its floor (c_min); htop and btop
+    count it as free the same way. Not where /proc/meminfo is a container's own (lxcfs): the
+    host's ARC isn't part of the memory that file describes.
+    """
+    stats = {}
+    try:
+        for line in _ZFS_ARCSTATS.read_text(encoding="utf-8").splitlines():
+            row = line.split()  # name, type, value
+            if len(row) == 3 and row[0] in ("size", "c_min"):
+                stats[row[0]] = int(row[2])
+        mounts = _MOUNTINFO.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return 0
+    if len(stats) < 2 or any(line.split()[4:5] == ["/proc/meminfo"] for line in mounts):
+        return 0
+    return max(0, stats["size"] - stats["c_min"])
+
+
+'''
+
+# 1 and 2, where _ram_bytes() reads Linux's free memory.
 LINUX_RETURN = """                linux_ram = _linux_ram_from_meminfo(meminfo)
                 if linux_ram is not None:
                     return linux_ram
 """
-LINUX_RETURN_CGROUP = """                linux_ram = _linux_ram_from_meminfo(meminfo)
+LINUX_RETURN_FREE = """                linux_ram = _linux_ram_from_meminfo(meminfo)
                 if linux_ram is not None:
+                    total, available = linux_ram
+                    available = min(total, available + _zfs_arc_reclaimable())
                     cgroup = _cgroup_ram_limit()
                     if cgroup is not None:
                         # Free memory only: the total stays the machine's, because Hermes refuses
                         # a model outright when its (GPU-sized) estimate tops the total, and on a
                         # CPU that estimate runs gigabytes over what llama.cpp really holds.
-                        return linux_ram[0], min(linux_ram[1], cgroup[1])
-                    return linux_ram
+                        available = min(available, cgroup[1])
+                    return total, available
 """
 
-# 2. A live budget for unified memory.
+# 3. A live budget for unified memory.
 UMA_NONE = """    if capacity.uma:
         room = _windows_commit_room(model_commit_bytes(own_bytes) if own_bytes > 0 else 0)
         if room is None:
@@ -121,7 +159,8 @@ def replace_once(text: str, old: str, new: str, what: str) -> str:
 def main() -> None:
     text = HARDWARE_PATH.read_text(encoding="utf-8")
     text = replace_once(text, RAM_ANCHOR, CGROUP_HELPER + RAM_ANCHOR, "cgroup RAM helper")
-    text = replace_once(text, LINUX_RETURN, LINUX_RETURN_CGROUP, "cgroup RAM clamp")
+    text = replace_once(text, RAM_ANCHOR, ZFS_HELPER + RAM_ANCHOR, "ZFS cache helper")
+    text = replace_once(text, LINUX_RETURN, LINUX_RETURN_FREE, "Linux free RAM")
     text = replace_once(text, UMA_NONE, UMA_LIVE, "unified-memory launch budget")
     HARDWARE_PATH.write_text(text, encoding="utf-8")
 
