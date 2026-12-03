@@ -125,6 +125,17 @@ On a CPU or integrated graphics, a local model lives in system RAM beside every 
 
 Murmur's model suggestions read the same free memory (`/api/local-models/hardware`). The tests run on the image's own Python (`tests/test_umbrel_local_memory.py`).
 
+## The window local models run with
+
+Hermes runs local models through llama.cpp's router. The router reports each model's trained context window (262,144 tokens for Qwen 3.5), while the model runs with the smaller window Hermes planned for the memory there is, often 64K. Upstream Hermes takes the trained window, so the agent plans for 262,144 tokens: it doesn't summarize a long chat in time, and llama.cpp refuses every request past the real window. Each model also gets llama.cpp's default of four slots sharing that one window, so a routine and a chat running at once can fail with "failed to find free space in the KV cache". `patch-umbrel-local-window.py`:
+
+- reads each of the router's models at the window it runs with: a loaded model's `n_ctx` from llama.cpp's `/props`, and one that isn't loaded from the `--ctx-size` the router launches it with;
+- reads llama.cpp's refusal ("exceeds the available context size (65536 tokens)"), so a chat whose window shrank under it is summarized and retried instead of refused again;
+- runs every model with one slot (`parallel = 1`), so each request gets the whole window and requests that arrive together wait their turn;
+- sizes llama.cpp's prompt cache (`cache-ram`), where it keeps the chats it switched away from, to half the RAM left free beside the model on Linux, and never less than 512 MiB. Upstream sizes it only on Windows and leaves llama.cpp's default of 8 GiB elsewhere, whatever is free, so on a machine short on memory the parked chats got the server killed.
+
+It's carried until upstream fixes [NousResearch/hermes-agent#155853](https://github.com/NousResearch/hermes-agent/issues/155853): check the issue on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_local_window.py`.
+
 ## License
 
 MIT
