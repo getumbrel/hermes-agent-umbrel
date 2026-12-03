@@ -210,6 +210,8 @@ class TheBrowsersWindow(unittest.TestCase):
 
 
 class CurrentBrowserLauncher(unittest.TestCase):
+    moved = False
+
     def setUp(self):
         self.home = Path('/agents/one')
         self.original = Mock(spec=lambda exe, directory, **kw: None, side_effect=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}', '--no-sandbox'])
@@ -219,6 +221,7 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.stack.enter_context(patch.dict(sys.modules, {
             'hermes_constants': SimpleNamespace(get_hermes_home=lambda: self.home),
             'tools': SimpleNamespace(browser_launcher=self.launcher),
+            'browser': SimpleNamespace(launcher=self.launcher) if self.moved else None,
         }))
         self.stack.enter_context(patch.object(screen, '_screen_running', return_value=True))
 
@@ -289,6 +292,15 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.assertEqual(icon.dock_argv('/chosen/chrome', '/profile')[0], '/chosen/chrome')
         restore()
         self.assertIs(icon.dock_argv, dock_argv)
+
+
+class MovedBrowserLauncher(CurrentBrowserLauncher):
+    """v0.23.6 moved the launcher without keeping its old import name."""
+    moved = True
+
+    def setUp(self):
+        super().setUp()
+        self.stack.enter_context(patch.dict(sys.modules, {'tools': SimpleNamespace()}))
 
 
 class BrowserKeepalive(unittest.TestCase):
@@ -399,17 +411,23 @@ class TheAgentsTab(unittest.TestCase):
         lookup = Mock(return_value=SimpleNamespace(http_url='http://127.0.0.1:9876'))
         response = Mock()
         response.read.return_value = b'[]'
-        with patch.dict(sys.modules, {
-            'tools.bot_desktop': SimpleNamespace(browser=browser),
-            'tools.browser_launcher': SimpleNamespace(get_browser=lookup),
-        }), patch('urllib.request.urlopen') as request:
-            request.return_value.__enter__.return_value = response
-            self.assertEqual(screen._devtools('list'), '[]')
-            lookup.assert_called_once_with('profile:/agents/one/bot-desktop/browser-profile')
-            request.assert_called_once_with('http://127.0.0.1:9876/json/list', timeout=1)
-            lookup.return_value = None
-            self.assertIsNone(screen._devtools('list'))
-            self.assertEqual(request.call_count, 1)
+        launcher = SimpleNamespace(get_browser=lookup)
+        for moved in (False, True):
+            with self.subTest(moved=moved), patch.dict(sys.modules, {
+                'tools.bot_desktop': SimpleNamespace(browser=browser),
+                'tools': SimpleNamespace() if moved else SimpleNamespace(browser_launcher=launcher),
+                'tools.browser_launcher': None if moved else launcher,
+                'browser': SimpleNamespace(launcher=launcher) if moved else None,
+            }), patch('urllib.request.urlopen') as request:
+                lookup.reset_mock()
+                lookup.return_value = SimpleNamespace(http_url='http://127.0.0.1:9876')
+                request.return_value.__enter__.return_value = response
+                self.assertEqual(screen._devtools('list'), '[]')
+                lookup.assert_called_once_with('profile:/agents/one/bot-desktop/browser-profile')
+                request.assert_called_once_with('http://127.0.0.1:9876/json/list', timeout=1)
+                lookup.return_value = None
+                self.assertIsNone(screen._devtools('list'))
+                self.assertEqual(request.call_count, 1)
 
     def test_after_each_step_in_its_browser_while_the_agent_has_it(self):
         saved = (screen._screen_running, screen._human_holds, screen.to_the_front)

@@ -100,7 +100,10 @@ def status(language: Optional[str] = None, config: Optional[dict] = None) -> dic
 
 def _piper(text: str, output_path: str, language: str) -> str:
     from tools.tts_tool import _load_tts_config
-    from tools.tts_tool_local import _generate_piper_tts
+    try:
+        from speech.synthesis.local import _generate_piper_tts
+    except ImportError:  # Hermes before v0.23.6
+        from tools.tts_tool_local import _generate_piper_tts
 
     config = _load_tts_config()
     voice = catalog.PIPER_VOICES.get(language)
@@ -110,7 +113,10 @@ def _piper(text: str, output_path: str, language: str) -> str:
 
 
 def _whisper(file_path: str) -> dict[str, Any]:
-    from tools.transcription_tools import transcribe_audio_local_fallback
+    try:
+        from speech.transcription.transcriber import transcribe_audio_local_fallback
+    except ImportError:  # Hermes before v0.23.6
+        from tools.transcription_tools import transcribe_audio_local_fallback
 
     result = transcribe_audio_local_fallback(file_path)
     return {**result, "provider": NAME} if isinstance(result, dict) else result
@@ -120,12 +126,18 @@ def _warm_stand_in(kind: str) -> None:
     """Whisper or Piper, loaded (and downloaded, the first time) ahead of the first turn, the way
     Hermes's own leases warm them when they're the agent's provider."""
     if kind == "listen":
-        from tools.stt_lease import warm_stt_provider
+        try:
+            from speech.transcription.lease import warm_stt_provider
+        except ImportError:  # Hermes before v0.23.6
+            from tools.stt_lease import warm_stt_provider
 
         warm_stt_provider(provider="local")
     else:
         from tools.tts_tool import _load_tts_config
-        from tools.tts_tool_local import _load_piper_voice_for_config
+        try:
+            from speech.synthesis.local import _load_piper_voice_for_config
+        except ImportError:  # Hermes before v0.23.6
+            from tools.tts_tool_local import _load_piper_voice_for_config
 
         _load_piper_voice_for_config(_load_tts_config())
 

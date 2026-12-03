@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -46,6 +47,45 @@ def _load():
 
 core = _load()
 from murmur_voice_core import catalog, chat, encode, engines, hear, speech, store  # noqa: E402
+
+
+class BuiltinVoiceCompatibility(unittest.TestCase):
+    """Reach the image's real Piper/Whisper modules without loading or downloading models."""
+
+    def setUp(self):
+        try:
+            self.piper = importlib.import_module('speech.synthesis.local')
+            self.lease = importlib.import_module('speech.transcription.lease')
+            self.transcriber = importlib.import_module('speech.transcription.transcriber')
+        except ImportError:
+            self.piper = importlib.import_module('tools.tts_tool_local')
+            self.lease = importlib.import_module('tools.stt_lease')
+            self.transcriber = importlib.import_module('tools.transcription_tools')
+
+    def test_piper_fallback_reaches_the_builtin_engine_with_the_sentences_voice(self):
+        with mock.patch.object(self.piper, '_generate_piper_tts', return_value='/tmp/review.wav') as generate:
+            self.assertEqual(speech._piper('你好。', '/tmp/review.wav', 'zh'), '/tmp/review.wav')
+            text, path, config = generate.call_args.args
+            self.assertEqual((text, path), ('你好。', '/tmp/review.wav'))
+            self.assertEqual(config['piper']['voice'], catalog.PIPER_VOICES['zh'])
+
+    def test_piper_warmup_reaches_the_builtin_loader(self):
+        with mock.patch.object(self.piper, '_load_piper_voice_for_config') as warm:
+            speech._warm_stand_in('speak')
+            warm.assert_called_once()
+
+    def test_whisper_warmup_reaches_the_builtin_lease(self):
+        with mock.patch.object(self.lease, 'warm_stt_provider') as warm:
+            speech._warm_stand_in('listen')
+            warm.assert_called_once_with(provider='local')
+
+    def test_whisper_fallback_reaches_the_builtin_transcriber_without_a_compat_alias(self):
+        absent_alias = {'tools.transcription_tools': None} if self.transcriber.__name__.startswith('speech.') else {}
+        result = {'success': True, 'transcript': 'Hello', 'provider': 'local'}
+        with mock.patch.dict(sys.modules, absent_alias), mock.patch.object(
+                self.transcriber, 'transcribe_audio_local_fallback', return_value=result) as transcribe:
+            self.assertEqual(speech._whisper('/tmp/review.wav'), {**result, 'provider': 'murmur'})
+            transcribe.assert_called_once_with('/tmp/review.wav')
 
 
 class Pairs(unittest.TestCase):
