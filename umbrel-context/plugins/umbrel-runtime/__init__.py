@@ -31,9 +31,8 @@ def _format_context(text):
     return "\n".join(lines).strip()
 
 
-def _inject_umbrel_runtime_context(**kwargs):
-    return {"context": _load_runtime_context()}
-
-
 def register(ctx):
-    ctx.register_hook("pre_llm_call", _inject_umbrel_runtime_context)
+    # Once per chat, in the system prompt, rather than on every message: the context doesn't
+    # change, and a copy on each message grew every chat by ~500 tokens a turn and kept local
+    # models from reusing what they had already read.
+    ctx.register_system_prompt_section("umbrel-runtime", _load_runtime_context())

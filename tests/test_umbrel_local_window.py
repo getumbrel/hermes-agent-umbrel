@@ -7,6 +7,7 @@ these integration checks. The router here answers the way llama.cpp's router (b1
 
 import importlib.util
 import json
+import os
 import struct
 import tempfile
 import threading
@@ -89,6 +90,9 @@ class LocalWindow(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.addCleanup(reset_hermes_home_override, set_hermes_home_override(self.root))
+        env = mock.patch.dict(os.environ, {"HERMES_HOME": str(self.root)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def window(self, **kind):
         server, base_url = serve(**kind)
@@ -139,9 +143,9 @@ class LocalWindow(unittest.TestCase):
         cpu = {"usable_vram_bytes": 12 * GIB, "uma": True}
         self.assertLess(cache_mib(6 * GIB, **cpu), 3072)
         self.assertEqual(cache_mib(6 * GIB, **cpu) - cache_mib(4 * GIB, **cpu), 1024)
-        # Never past llama.cpp's own 8 GiB, and never below Hermes's smallest, 512 MiB.
+        # Never past llama.cpp's own 8 GiB, and never below 1 GiB: room for a chat and its title.
         self.assertEqual(cache_mib(64 * GIB, **cpu), 8192)
-        self.assertEqual(cache_mib(256 << 20, **cpu), 512)
+        self.assertEqual(cache_mib(256 << 20, **cpu), 1024)
 
 
 def write_gguf(path):

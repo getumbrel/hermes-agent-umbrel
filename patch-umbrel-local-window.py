@@ -33,8 +33,12 @@ Four changes:
    memory that's free. llama.cpp keeps the chats it switched away from in RAM, up to 8 GiB
    whatever is free, and Hermes sizes it only on Windows, so on a machine short on memory the
    parked chats grow until the kernel kills the server. They now get half of the RAM left beside
-   the model, and never less than the 512 MiB Hermes keeps on Windows: its estimate of a model on
-   a CPU runs gigabytes over what llama.cpp holds, and a tight machine would lose the cache.
+   the model, and never less than 1 GiB: its estimate of a model on a CPU runs gigabytes over
+   what llama.cpp holds, so a tight machine would otherwise get no cache. 1 GiB, not the 512 MiB
+   Hermes keeps on Windows: with one slot, the title Hermes asks for after a reply parks the
+   chat, and the next message parks the title. A Qwen3.5 4B chat of 13K tokens is 421 MiB in the
+   cache and its title 155 MiB, so 512 MiB pushed the chat out and every message read it all
+   again (minutes on a CPU or integrated graphics).
 
 Carried until upstream Hermes ships its own fix; then drop this file and its COPY and RUN lines in
 the Dockerfile. Upstream issue: https://github.com/NousResearch/hermes-agent/issues/155853 (and its
@@ -113,7 +117,10 @@ PRESET_KEYS_ONE_SLOT = """    keys["model"] = str(gguf)
 # 4. The prompt cache sized to the RAM that's free, on Linux.
 PRESET_DEF = """def preset_for_model(gguf: Path, budget: HardwareBudget,
 """
-PRESET_DEF_CACHE_HELPER = '''def _prompt_cache_beside(model_ram_bytes: int, residents: int) -> int | None:
+PRESET_DEF_CACHE_HELPER = '''_LINUX_PROMPT_CACHE_MIN = 1 << 30
+
+
+def _prompt_cache_beside(model_ram_bytes: int, residents: int) -> int | None:
     """Linux: room for llama.cpp's prompt cache (the chats it switched away from) beside a model
     that holds ``model_ram_bytes`` of RAM, or None where Hermes's own sizing or the engine default
     applies. (Umbrel patch)
@@ -121,14 +128,16 @@ PRESET_DEF_CACHE_HELPER = '''def _prompt_cache_beside(model_ram_bytes: int, resi
     llama.cpp's default is 8 GiB whatever is free, and Hermes sizes it only on Windows, so on a
     machine short on memory the parked chats grow until the kernel kills the server. They get half
     of the RAM left free beside the model, shared by the models the router may hold at once; the
-    other half stays free for everything else. Never less than the smallest cache Hermes keeps on
-    Windows: its estimate of a model on a CPU runs gigabytes over what llama.cpp holds (4.3 GiB
-    for Qwen3.5 0.8B at 64K, where llama.cpp holds 1.3), so a tight machine would lose the cache,
-    and every chat switch would read the whole chat again.
+    other half stays free for everything else. Never less than 1 GiB: Hermes's estimate of a
+    model on a CPU runs gigabytes over what llama.cpp holds (4.3 GiB for Qwen3.5 0.8B at 64K,
+    where llama.cpp holds 1.3), so a tight machine would lose the cache, and every chat switch
+    would read the whole chat again. And a chat has to fit beside the title Hermes asks the same
+    model for after a reply: a Qwen3.5 4B chat of 13K tokens is 421 MiB in the cache and its title
+    155 MiB, so Hermes's smallest, 512 MiB, pushed the chat out before its next message.
     """
     import sys
 
-    from hermes_cli.local_runtime.hardware import _PROMPT_CACHE_MAX, _PROMPT_CACHE_MIN, _ram_bytes
+    from hermes_cli.local_runtime.hardware import _PROMPT_CACHE_MAX, _ram_bytes
 
     if not sys.platform.startswith("linux"):
         return None
@@ -136,7 +145,7 @@ PRESET_DEF_CACHE_HELPER = '''def _prompt_cache_beside(model_ram_bytes: int, resi
     if free <= 0:
         return None
     share = max(0, free - model_ram_bytes) // 2 // max(1, residents)
-    return min(_PROMPT_CACHE_MAX, max(_PROMPT_CACHE_MIN, share))
+    return min(_PROMPT_CACHE_MAX, max(_LINUX_PROMPT_CACHE_MIN, share))
 
 
 def preset_for_model(gguf: Path, budget: HardwareBudget,
@@ -155,7 +164,7 @@ PRESET_CACHE_LINUX = """    model_bytes = footprint_bytes(plan.profile, decision
         cache = _prompt_cache_beside(in_ram, residents)
 """
 # What the cache helper reads from hardware.py.
-HARDWARE_NAMES = ("_PROMPT_CACHE_MAX = ", "_PROMPT_CACHE_MIN = ", "def _ram_bytes() -> tuple[int, int]:")
+HARDWARE_NAMES = ("_PROMPT_CACHE_MAX = ", "def _ram_bytes() -> tuple[int, int]:")
 
 
 def replace_once(text: str, old: str, new: str, what: str) -> str:
