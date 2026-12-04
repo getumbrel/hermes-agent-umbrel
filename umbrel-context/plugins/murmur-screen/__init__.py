@@ -281,6 +281,15 @@ def ask_for_a_hand(args: dict[str, Any], task_id: Optional[str] = None, **kwargs
 MARK = "\U0001F434 "
 
 
+def _browser_launcher():
+    # v0.23.6 moved the launcher without retaining tools.browser_launcher as an alias.
+    try:
+        from browser import launcher
+    except ImportError:
+        from tools import browser_launcher as launcher
+    return launcher
+
+
 def _devtools(path: str) -> Optional[str]:
     """GET /json/<path> from the agent's browser on the screen, or None while it has none."""
     from urllib.request import urlopen
@@ -295,9 +304,7 @@ def _devtools(path: str) -> Optional[str]:
             return None
         endpoint = f"http://127.0.0.1:{port}"
     else:
-        from tools.browser_launcher import get_browser
-
-        launched = get_browser(f"profile:{profile}")
+        launched = _browser_launcher().get_browser(f"profile:{profile}")
         if launched is None:
             return None
         endpoint = launched.http_url.rstrip("/")
@@ -368,7 +375,7 @@ def install_current_launcher() -> Optional[Callable[[], None]]:
     """
     try:
         from hermes_constants import get_hermes_home
-        from tools import browser_launcher
+        browser_launcher = _browser_launcher()
     except ImportError:
         return None
     try:
