@@ -881,5 +881,94 @@ class Spoken(unittest.TestCase):
             chat.keep("gone", "Hey.", "Hi.")
 
 
+class SpokenOnTheGateway(unittest.TestCase):
+    """The same, where Hermes 1.0's gateway keeps the chats: into the rows its next turn reads."""
+
+    def setUp(self):
+        import types
+
+        test = self
+        self.rows, self.busy, self.bound = [], False, {"chat-1": "chat-1-tip"}
+
+        class Refused(Exception):
+            pass
+
+        class Store:
+            class bindings:
+                @staticmethod
+                def receipt(session_id):
+                    if session_id not in test.bound:
+                        raise Refused(session_id)
+                    return types.SimpleNamespace(current_target=test.bound[session_id])
+
+            class lineage:
+                @staticmethod
+                def tip(session_id):
+                    return {"chat-2": "chat-2"}.get(session_id)
+
+            class admissions:
+                @staticmethod
+                def ledger_busy(session_id, target):
+                    return test.busy
+
+            class messages:
+                @staticmethod
+                def append(target, message):
+                    test.rows.append((target, message.role, message.content, message.message_uid))
+                    return len(test.rows)
+
+        assembly, metadata, messages = (types.ModuleType(n) for n in (
+            "persistence_assembly", "agent.message_metadata", "persistence.conversation.messages"))
+        assembly.open_persistence = lambda scope: contextlib.nullcontext(Store())
+        assembly.profile_scope = lambda: "default"
+        metadata.stamp_message_uid = lambda m: f"uid-{m['role']}"
+        messages.NewMessage = types.SimpleNamespace
+        self.modules = {"persistence_assembly": assembly, "agent.message_metadata": metadata, "persistence.conversation.messages": messages}
+        self.saved = {k: sys.modules.get(k) for k in self.modules}
+        sys.modules.update(self.modules)
+        self.plugin = sys.modules["murmur_voice_plugin_under_test"]
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+    def test_an_exchange_lands_where_the_chats_next_turn_reads(self):
+        self.assertEqual(chat.keep_in_gateway("chat-1", "Hey there.", "Hey!"), [1, 2])
+        self.assertEqual(self.rows, [("chat-1-tip", "user", "Hey there.", "uid-user"), ("chat-1-tip", "assistant", "Hey!", "uid-assistant")])
+
+    def test_a_chat_with_no_binding_yet_is_its_own_tip(self):
+        self.assertEqual(chat.keep_in_gateway("chat-2", "Hey.", "Hi."), [1, 2])
+        self.assertEqual({r[0] for r in self.rows}, {"chat-2"})
+
+    def test_waits_for_a_running_turn(self):
+        self.busy = True
+        with self.assertRaises(chat.Busy):
+            chat.keep_in_gateway("chat-1", "Hey.", "Hi.")
+        self.assertEqual(self.rows, [])
+        self.assertEqual(self.plugin.spoken({"you": "Hey.", "voice": "Hi."}, session_id="chat-1"), {"busy": True})
+
+    def test_a_chat_hermes_doesnt_have(self):
+        with self.assertRaises(LookupError):
+            chat.keep_in_gateway("gone", "Hey.", "Hi.")
+
+    def test_the_call_murmur_makes(self):
+        self.assertEqual(self.plugin.spoken({"you": " Hey. ", "voice": "Hi. "}, session_id="chat-1"), {"rows": [1, 2]})
+        self.assertEqual([r[2] for r in self.rows], ["Hey.", "Hi."])
+        for params, session_id in (({"you": "Hey.", "voice": " "}, "chat-1"), ({"you": "Hey.", "voice": "Hi."}, None),
+                                   ({"you": "x" * chat.MAX_SPOKEN, "voice": "Hi."}, "chat-1")):
+            with self.assertRaises(ValueError):
+                self.plugin.spoken(params, session_id=session_id)
+
+    def test_served_on_a_hermes_that_serves_plugin_calls(self):
+        ctx = mock.Mock(spec=["register_tts_provider", "register_transcription_provider", "register_rpc"])
+        self.plugin.register(ctx)
+        ctx.register_rpc.assert_called_once_with("spoken", self.plugin.spoken)
+        older = mock.Mock(spec=["register_tts_provider", "register_transcription_provider"])
+        self.plugin.register(older)  # (0.23.x: the dashboard's /spoken does it)
+
+
 if __name__ == "__main__":
     unittest.main()

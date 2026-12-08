@@ -136,6 +136,53 @@ class Asking(unittest.TestCase):
         self.assertEqual(self.shown, [True])
 
 
+class WhereTheChatIs(unittest.TestCase):
+    """Whether this turn's chat is in an app that shows the screen, on every Hermes the image runs."""
+
+    def setUp(self):
+        self.saved = screen._surface
+        self.env = {}
+        stub = SimpleNamespace(get_session_env=lambda name, default="": self.env.get(name, default))
+        self.modules = patch.dict(sys.modules, {"gateway": SimpleNamespace(), "gateway.session_context": stub})
+        self.modules.start()
+
+    def tearDown(self):
+        screen._surface = self.saved
+        self.modules.stop()
+
+    def test_a_gateway_hermes_says_it_by_the_chats_surface(self):
+        # 1.0's gateway: no session source, and the platform is "local" for every app.
+        self.env = {"HERMES_SESSION_PLATFORM": "local"}
+        screen._surface = lambda: "desktop"
+        self.assertTrue(screen._chat_shows_the_screen())
+        screen._surface = lambda: "telegram"
+        self.assertFalse(screen._chat_shows_the_screen())
+
+    def test_without_a_surface_the_session_source_says_it(self):
+        screen._surface = lambda: ""
+        self.env = {"HERMES_SESSION_SOURCE": "desktop"}
+        self.assertTrue(screen._chat_shows_the_screen())
+        self.env = {"HERMES_SESSION_SOURCE": "telegram"}
+        self.assertFalse(screen._chat_shows_the_screen())
+
+    def test_before_hermes_had_surfaces_too(self):
+        screen._surface = None
+        self.env = {"HERMES_SESSION_PLATFORM": "desktop"}
+        self.assertTrue(screen._chat_shows_the_screen())
+        self.env = {}
+        self.assertTrue(screen._chat_shows_the_screen())
+
+    def test_registering_keeps_the_surface_when_hermes_has_one(self):
+        ctx = Mock(spec=["register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware", "session_surface"])
+        with patch.object(screen, "install_current_launcher", return_value=lambda: None):
+            screen.register(ctx)
+        self.assertIs(screen._surface, ctx.session_surface)
+        older = Mock(spec=["register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware"])
+        with patch.object(screen, "install_current_launcher", return_value=lambda: None):
+            screen.register(older)
+        self.assertIsNone(screen._surface)
+
+
 class WhenToAsk(unittest.TestCase):
     """The lines a new chat starts with, since Hermes lists the tool itself behind its search."""
 

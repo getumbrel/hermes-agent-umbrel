@@ -67,7 +67,6 @@ router = APIRouter()
 CALLS_URL = "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas"
 CONTROL_URL = "wss://api.openai.com/v1/live/{call}"
 MODEL = "gpt-live-1-codex"
-MAX_SPOKEN = 20_000
 MAX_SAID = 2_000
 VOICES = ("arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale")
 DEFAULT_VOICE = "cove"
@@ -423,7 +422,7 @@ class SpokenRequest(BaseModel):
 async def keep_spoken(body: SpokenRequest):
     """An exchange the live voice answered by itself, into the agent's chat as ordinary messages."""
     you, voice = body.you.strip(), body.voice.strip()
-    if not you or not voice or len(you) + len(voice) > MAX_SPOKEN:
+    if not you or not voice or len(you) + len(voice) > local_chat.MAX_SPOKEN:
         raise HTTPException(status_code=400, detail="Both sides of the exchange are needed")
     try:
         return {"rows": await asyncio.to_thread(local_chat.keep, body.chat, you, voice)}

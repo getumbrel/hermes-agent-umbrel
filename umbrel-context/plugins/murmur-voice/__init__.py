@@ -29,9 +29,26 @@ def load():
     return module
 
 
+def spoken(params, *, session_id=None, **_):
+    """``plugin.murmur-voice.spoken``: the dashboard's /spoken, where Hermes 1.0's gateway keeps the
+    chats and the dashboard can't reach them. ``{"busy": true}`` while a turn is running."""
+    from murmur_voice_core import chat
+
+    you, voice = str(params.get("you") or "").strip(), str(params.get("voice") or "").strip()
+    if not session_id or not you or not voice or len(you) + len(voice) > chat.MAX_SPOKEN:
+        raise ValueError("Both sides of the exchange are needed")
+    try:
+        return {"rows": chat.keep_in_gateway(session_id, you, voice)}
+    except chat.Busy:
+        return {"busy": True}
+
+
 def register(ctx) -> None:
     load()
     from murmur_voice_core import speech
 
     ctx.register_tts_provider(speech.Speaker())
     ctx.register_transcription_provider(speech.Listener())
+    # Hermes 1.0 serves a plugin's own calls on the chat socket, from the process that keeps the chats.
+    if hasattr(ctx, "register_rpc"):
+        ctx.register_rpc("spoken", spoken)

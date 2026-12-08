@@ -2,14 +2,20 @@
 and OpenAI. Murmur has the words of both sides, and this files them in the agent's chat as an
 ordinary exchange, so the chat is whole and the agent knows what was said.
 
-Done the way Hermes files its own model-switch note (``_append_model_switch_marker``): into the live
+Where the dashboard keeps the chats (before Hermes 1.0, and a 1.0 with ``dashboard.sessions: legacy``),
+done the way Hermes files its own model-switch note (``_append_model_switch_marker``): into the live
 session and its stored rows together, so the next turn sees the exchange and doesn't save it again.
+Where 1.0's gateway keeps them, into the stored rows alone, the way the gateway mirrors a message
+into a chat (``gateway/mirror.py``): it reads a chat's history afresh for every turn.
 """
 
 from __future__ import annotations
 
 import contextlib
 from typing import Any
+
+
+MAX_SPOKEN = 20_000  # characters of an exchange, both sides together
 
 
 class Busy(Exception):
@@ -47,6 +53,29 @@ def keep(session_key: str, you: str, voice: str) -> list[int]:
         session.setdefault("history", []).extend(entries)
         session["history_version"] = int(session.get("history_version", 0)) + 1
     return [entry["_row_id"] for entry in entries]
+
+
+def keep_in_gateway(session_id: str, you: str, voice: str) -> list[int]:
+    """``keep``, on a Hermes whose gateway keeps the chats: run there, in the chat's own agent."""
+    from agent.message_metadata import stamp_message_uid
+    from persistence.conversation.messages import NewMessage
+    from persistence_assembly import open_persistence, profile_scope
+
+    with open_persistence(profile_scope()) as store:
+        # Where the chat's next turn reads from (gateway/session_viewer_close.py does the same).
+        try:
+            target = store.bindings.receipt(session_id).current_target
+        except Exception:
+            target = store.lineage.tip(session_id)
+        if not target:
+            raise LookupError(session_id)
+        if store.admissions.ledger_busy(session_id, target):
+            raise Busy(session_id)
+        rows = []
+        for role, content in (("user", you), ("assistant", voice)):
+            rows.append(store.messages.append(target, NewMessage(
+                role=role, content=content, message_uid=stamp_message_uid({"role": role, "content": content}))))
+    return rows
 
 
 MAX_OPENING = 128  # messages, and

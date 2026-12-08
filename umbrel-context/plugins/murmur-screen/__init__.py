@@ -160,9 +160,20 @@ def _shows_the_screen(source: str) -> bool:
     return not source or source in SHOWN_IN
 
 
+_surface = None  # The plugin context's ``session_surface`` (Hermes 0.23.6+), once registered.
+
+
 def _chat_shows_the_screen() -> bool:
-    """This turn is a chat in an app that can show the screen. Unknown counts as yes: the screen check still applies."""
+    """This turn is a chat in an app that can show the screen. Unknown counts as yes: the screen check still applies.
+
+    Hermes says where a chat is from as its surface (``desktop`` for Murmur's chats, ``telegram``…).
+    Where it has none (before 1.0, and a 1.0 Hermes that keeps its chats in the dashboard), the turn's
+    session source says it; a 1.0 gateway sets no source, and its platform there is ``local`` for every app.
+    """
     try:
+        surface = _surface() if _surface is not None else ""
+        if surface:
+            return _shows_the_screen(surface)
         from gateway.session_context import get_session_env
 
         source = get_session_env("HERMES_SESSION_SOURCE") or get_session_env("HERMES_SESSION_PLATFORM")
@@ -490,6 +501,8 @@ def put_back(environ: MutableMapping[str, str] = os.environ) -> None:
 
 
 def register(ctx) -> None:
+    global _surface
+    _surface = getattr(ctx, "session_surface", None)
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=ask_for_a_hand, check_fn=_uncached(_browser_on_screen), emoji="🙋")
     ctx.register_system_prompt_section("murmur-screen", when_to_ask)
     restore = install_current_launcher()
