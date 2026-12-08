@@ -114,9 +114,15 @@ RUN chmod +x /app/bootstrap-umbrel-context.sh /app/umbrel-setup-wrapper.py /etc/
 
 # Umbrel runs the upstream hermes user as UID/GID 1000. Bake that identity into
 # the image, but keep the upstream /opt/hermes install tree root-owned and
-# non-writable so v0.17+ Docker hardening remains intact.
+# non-writable so v0.17+ Docker hardening remains intact. Record 1000 as the
+# build UID too: upstream's start re-owns the files its build UID left in
+# /opt/data to the UID hermes runs as, so with its 10000 every Umbrel install
+# would walk its whole data folder once for files that were never 10000's, and
+# a container run with another HERMES_UID would leave this image's 1000-owned
+# files behind.
 RUN groupmod -o -g 1000 hermes && \
-    usermod -u 1000 -g 1000 hermes
+    usermod -u 1000 -g 1000 hermes && \
+    id -u hermes > /etc/hermes/build-uid
 
 # Preserve the upstream /init entrypoint and command wrapper.
 EXPOSE 18789
