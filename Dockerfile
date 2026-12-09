@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-setup-wrapper.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-setup-wrapper.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py /app/
 RUN mkdir -p /app/umbrel-tui/dist
 COPY umbrel-chat-tui-entry.js /app/umbrel-tui/dist/entry.js
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
@@ -109,6 +109,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-intel-graphics.py && rm /app/
 # from the model, and that scrub ran over the exported files too ("hue": 120 lost its "12").
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/149596.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-export-vault-values.py && rm /app/patch-umbrel-export-vault-values.py
+# Turn away a nudge that comes after the reply's last word, so it's asked next: taken in then, it
+# went unanswered until the person sent something else.
+# Drop it once upstream no longer holds a nudge that arrives as a reply ends.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-late-steer.py && rm /app/patch-umbrel-late-steer.py
 RUN chmod +x /app/bootstrap-umbrel-context.sh /app/umbrel-setup-wrapper.py /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 

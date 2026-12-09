@@ -136,6 +136,12 @@ Hermes runs local models through llama.cpp's router. The router reports each mod
 
 It's carried until upstream fixes [NousResearch/hermes-agent#155853](https://github.com/NousResearch/hermes-agent/issues/155853): check the issue on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_local_window.py`.
 
+## A nudge as a reply ends
+
+While a reply runs, a person can add to what they asked (`session.steer`), and the reply takes it in at its next step. Right after the model's last word, Hermes 1.0 hands whatever's left over to a turn of its own, then wraps the reply up (memory, hooks) while the chat still counts as running. A nudge that arrives during that wrap-up was taken in and then held until the person's next message, and answered only after it. Hermes 0.23 turned such a nudge away, and Murmur, like Hermes's own clients, sends a turned-away nudge as the next message. `patch-umbrel-late-steer.py` brings that back: once the leftovers have been handed over, the reply takes no more nudges until the next turn starts. A queued message the gateway hands to a reply is kept as upstream keeps it.
+
+It's carried until upstream Hermes no longer holds a nudge that arrives as a reply ends: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_late_steer.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/chat.contract.ts`, "answers a nudge as a reply wraps up").
+
 ## License
 
 MIT
