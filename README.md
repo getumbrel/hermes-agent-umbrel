@@ -142,6 +142,12 @@ While a reply runs, a person can add to what they asked (`session.steer`), and t
 
 It's carried until upstream Hermes no longer holds a nudge that arrives as a reply ends: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_late_steer.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/chat.contract.ts`, "answers a nudge as a reply wraps up").
 
+## A stop meant for one step
+
+Hermes stops a step by its thread: it notes the thread's number, and the step checks for its own. Python gives an ended thread's number to the next thread it starts, and Hermes 1.0 kept a stop past the end of the thread it was for. Removing a routine while it runs leaves one: Hermes stops the run on its thread, even once the run is over. Every step an agent takes runs on a new thread, so a step of any agent's, seconds or hours later, could start out stopped and fail at once: an app with "MCP call interrupted: user sent a new message" (nobody had sent one), a command killed as it began. `patch-umbrel-thread-interrupts.py` keeps a stop with its thread: a thread that has ended takes none, and one it left behind is dropped before another thread can read it as its own.
+
+It's carried until upstream Hermes keeps a stop with its thread: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_thread_interrupts.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/routines.contract.ts`, "a routine removed while it runs").
+
 ## License
 
 MIT

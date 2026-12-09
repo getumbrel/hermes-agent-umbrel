@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-setup-wrapper.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-setup-wrapper.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py /app/
 RUN mkdir -p /app/umbrel-tui/dist
 COPY umbrel-chat-tui-entry.js /app/umbrel-tui/dist/entry.js
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
@@ -113,6 +113,11 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-export-vault-values.py && rm 
 # went unanswered until the person sent something else.
 # Drop it once upstream no longer holds a nudge that arrives as a reply ends.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-late-steer.py && rm /app/patch-umbrel-late-steer.py
+# Keep a stop with the thread it was meant for: a routine removed while it ran left its stop behind
+# on a thread that had ended, and a later step of any agent's, on a new thread given that thread's
+# number, failed at once ("MCP call interrupted: user sent a new message").
+# Drop it once upstream keeps a stop with its thread.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-thread-interrupts.py && rm /app/patch-umbrel-thread-interrupts.py
 RUN chmod +x /app/bootstrap-umbrel-context.sh /app/umbrel-setup-wrapper.py /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 
