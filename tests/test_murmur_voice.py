@@ -967,7 +967,7 @@ class SpokenOnTheGateway(unittest.TestCase):
         self.plugin.register(ctx)
         ctx.register_rpc.assert_called_once_with("spoken", self.plugin.spoken)
         older = mock.Mock(spec=["register_tts_provider", "register_transcription_provider"])
-        self.plugin.register(older)  # (0.23.x: the dashboard's /spoken does it)
+        self.plugin.register(older)  # (A Hermes that serves no plugin calls: the dashboard's /spoken does it.)
 
 
 if __name__ == "__main__":

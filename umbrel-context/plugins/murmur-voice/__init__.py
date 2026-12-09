@@ -49,6 +49,7 @@ def register(ctx) -> None:
 
     ctx.register_tts_provider(speech.Speaker())
     ctx.register_transcription_provider(speech.Listener())
-    # Hermes 1.0 serves a plugin's own calls on the chat socket, from the process that keeps the chats.
+    # Asked on the chat socket, from the process that keeps the chats, where that's Hermes's gateway (1.0).
+    # (0.23 serves plugin calls too, but Murmur goes through the dashboard's /spoken there.)
     if hasattr(ctx, "register_rpc"):
         ctx.register_rpc("spoken", spoken)
