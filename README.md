@@ -1,32 +1,43 @@
 # hermes-agent-umbrel
 
-> [Official Hermes dashboard](https://hermes-agent.nousresearch.com/docs/user-guide/features/web-dashboard) and messaging gateway for running [Hermes Agent](https://hermes-agent.nousresearch.com) on umbrelOS.
+> [Hermes's Webapp](https://hermes-agent.nousresearch.com) and messaging gateway for running [Hermes Agent](https://hermes-agent.nousresearch.com) on umbrelOS.
 
 ⚠️ WARNING: Running this on systems other than umbrelOS is likely very insecure. This configuration is only secure when running behind the umbrelOS app proxy.
 
 ## What is this?
 
-This repo builds the Umbrel image layer for Hermes Agent. It does not fork Hermes itself — it adds Umbrel runtime context on top of the [official Hermes Agent Docker image](https://github.com/NousResearch/hermes-agent) and uses upstream's dashboard, chat, gateway, and s6 supervision. It provides:
+This repo builds the Umbrel image layer for Hermes Agent. It does not fork Hermes itself — it adds Umbrel runtime context on top of the [official Hermes Agent Docker image](https://github.com/NousResearch/hermes-agent) and uses upstream's Webapp, gateway and s6 supervision. It provides:
 
-- The official Hermes web dashboard, including the built-in chat tab
-- First-run setup from the Chat tab when no usable model provider is configured
+- Hermes's Webapp, served by the gateway, as the Hermes Agent app's face, signed in by umbrelOS's own login
 - The official Hermes messaging gateway for platform integrations
-- Upstream s6 supervision for the dashboard and gateway inside one container
+- Upstream s6 supervision inside one container
 - Sandboxing so Hermes runs in its own environment that can't mess up other Umbrel apps
 - Umbrel-specific runtime context and an `umbrel` skill, wired through Hermes' supported plugin/skills surfaces so the agent understands its containerized Umbrel environment
+
+The same image is the built-in Hermes of [Murmur](https://github.com/getumbrel/murmur)'s umbrelOS app, which reaches it through the dashboard with a password of its own, and serves no Webapp.
 
 ## Architecture
 
 A single container uses upstream's `/init` entrypoint and s6 service tree:
 
-- **dashboard** — Official Hermes dashboard, enabled with `HERMES_DASHBOARD=1` and served behind the umbrelOS app proxy.
-- **gateway** — Official Hermes gateway, started through `hermes gateway run` and redirected by upstream into s6 supervision.
+- **gateway** — Official Hermes gateway, started through `hermes gateway run` and redirected by upstream into s6 supervision. With `HERMES_UMBREL_WEBAPP_PORT` set, it also serves the Webapp on that port, which the Hermes Agent app's umbrelOS app proxy opens.
+- **dashboard** — Official Hermes dashboard, enabled with `HERMES_DASHBOARD=1`. In the Hermes Agent app it's kept only for Murmur 0.19 and older (see below).
 
-Both services share `/opt/data`, the persistent Hermes home. Dashboard actions such as gateway restart run inside the same s6 container and control the supervised gateway directly.
+Both share `/opt/data`, the persistent Hermes home.
 
-The image supports `HERMES_UMBREL_APP_PROXY_AUTH=1` so the dashboard can rely on umbrelOS app-proxy authentication instead of showing Hermes' own dashboard login. Do not use this outside the Umbrel app proxy.
+### The Webapp
 
-The Chat tab uses upstream's TUI with a small Umbrel launch shim. The shim checks for a usable runtime provider before chat starts; on a fresh install it runs `hermes setup` in-place, then hands off to the official TUI.
+- `/etc/cont-init.d/55-umbrel-webapp` turns the Webapp on at every start, on `HERMES_UMBREL_WEBAPP_PORT` and every interface, in the main agent's config, with Hermes's own `config set` and only where the config differs.
+- The bundled `umbrel-signin` plugin (`/opt/hermes/plugins/umbrel-signin`) is the Webapp's sign-in: umbrelOS's login is in front of it, so the plugin approves at once and the Webapp's own auto sign-in goes through with no screen. It's inert unless `HERMES_UMBREL_SIGNIN=1`, and it can't tell umbrelOS's login from anything else that reaches the port, so the port must only be reached through the app proxy.
+- `HERMES_DASHBOARD_SESSION_TOKEN` is the Webapp's deployment key, which Murmur 0.20 and newer use for its API. umbrelOS derives it per Umbrel; the package gives it to the Hermes Agent app and Murmur only.
+- `patch-umbrel-webapp-page.py` changes the bundle once, at build: no sign out, no Dictate or Talk where the browser has no microphone (a page over http), no false "remote display" notice, and About says where updates come from. Each change fails the build if what it relies on is gone. The image sets `HERMES_WEBAPP_DIST`, so Hermes serves the bundle as it is and never rebuilds it.
+- `patch-umbrel-wake-word.py` reports the wake word unavailable, before anything is installed: nothing in the container hears a microphone.
+
+### The dashboard, for Murmur 0.19 and older
+
+Murmur 0.19 and older reach the Hermes Agent app at its dashboard (`hermes-agent_web_1:18789`), by the key in the dashboard's page. So the app keeps the dashboard running, on the container network only: not published and not behind the app proxy, so no browser reaches it. With `HERMES_UMBREL_APP_PROXY_AUTH=1`, only `hermes dashboard` skips sign-in; the gateway and its Webapp keep theirs. The dashboard starts without `HERMES_DASHBOARD_SESSION_TOKEN`, so its page carries a key of its own, never the Webapp's. `tests/test_umbrel_webapp.py` runs the dashboard's own service script with the Webapp's key set and checks its page, status and output never carry it.
+
+Drop it, `HERMES_UMBREL_APP_PROXY_AUTH` and `patch-umbrel-proxy-auth.py` once Murmur 0.20.0 has been out for two Hermes Agent app releases: from then on a Murmur that still needs it is one its owner hasn't updated in that long.
 
 ## Umbrel context
 

@@ -1,0 +1,7 @@
+name: umbrel-signin
+version: 1.0.0
+description: Signs a browser in to the gateway's Webapp without a sign-in screen, for a Hermes that umbrelOS's own login already guards.
+author: Umbrel
+kind: backend
+requires_env:
+  - HERMES_UMBREL_SIGNIN

@@ -55,10 +55,9 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-setup-wrapper.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py /app/
-RUN mkdir -p /app/umbrel-tui/dist
-COPY umbrel-chat-tui-entry.js /app/umbrel-tui/dist/entry.js
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
+COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
 # A browser stopped with its container leaves a lock on the agent's screen profile, and Hermes
 # then keeps that browser closed in every later container: clear a stale one at start.
@@ -87,10 +86,21 @@ COPY umbrel-context/plugins/murmur-mail /opt/hermes/plugins/murmur-mail
 # the screen (headless off it). Murmur switches it on for an agent along with
 # its browser's screen, and adds it to a Hermes without it.
 COPY umbrel-context/plugins/murmur-screen /opt/hermes/plugins/murmur-screen
+# The Hermes Agent app's sign-in: umbrelOS's own login is in front of its Webapp, so the Webapp
+# signs a browser in by itself. Inert unless the app sets HERMES_UMBREL_SIGNIN=1.
+COPY umbrel-context/plugins/umbrel-signin /opt/hermes/plugins/umbrel-signin
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/patch-umbrel-update-message.py
-# Patch only the Umbrel image layer. Upstream Hermes still requires dashboard
-# auth by default; this image can opt into trusting umbrelOS app-proxy auth.
+# The Hermes Agent app keeps its dashboard, open on the app's container network only, for Murmur
+# 0.19 and older; the gateway and its Webapp keep their sign-in.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-proxy-auth.py && rm /app/patch-umbrel-proxy-auth.py
+# The Webapp as the Hermes Agent app's face: no sign out (umbrelOS's login is the sign-in), no
+# microphone buttons where the browser has no microphone, no false remote-display notice, and
+# About says where updates come from. Hermes serves the bundle as this image leaves it.
+ENV HERMES_WEBAPP_DIST=/opt/hermes/apps/desktop/dist-webapp
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-webapp-page.py && rm /app/patch-umbrel-webapp-page.py
+# No wake word: nothing here can hear one, and turning it on installed an engine and restarted the
+# gateway. It reports unavailable instead, and the switch stays off.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-wake-word.py && rm /app/patch-umbrel-wake-word.py
 # Size local model windows to the memory that's free (and inside the container's
 # limit), not the memory installed, so small Umbrels don't OOM on a 256K window.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-memory.py && rm /app/patch-umbrel-local-memory.py
@@ -118,7 +128,7 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-late-steer.py && rm /app/patc
 # number, failed at once ("MCP call interrupted: user sent a new message").
 # Drop it once upstream keeps a stop with its thread.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-thread-interrupts.py && rm /app/patch-umbrel-thread-interrupts.py
-RUN chmod +x /app/bootstrap-umbrel-context.sh /app/umbrel-setup-wrapper.py /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/40-umbrel-gpu \
+RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 
 # Umbrel runs the upstream hermes user as UID/GID 1000. Bake that identity into

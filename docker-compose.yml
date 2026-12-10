@@ -1,5 +1,5 @@
 services:
-  # Official Hermes dashboard + messaging gateway supervised by upstream s6.
+  # Hermes's Webapp and messaging gateway, supervised by upstream s6, as the Hermes Agent app runs them.
   web:
     build: .
     image: hermes-agent-umbrel:v1.0.0
@@ -9,26 +9,26 @@ services:
     environment:
       HERMES_UID: "1000"
       HERMES_GID: "1000"
-      # Enable upstream's supervised dashboard service inside the same s6 tree
-      # as the gateway, so official dashboard actions like gateway restart work.
+      # The app's face: Hermes's Webapp, served by the gateway on this port.
+      HERMES_UMBREL_WEBAPP_PORT: "9120"
+      # umbrelOS's login is the sign-in: the Webapp signs a browser in by itself. Never expose
+      # the raw container port publicly.
+      HERMES_UMBREL_SIGNIN: "1"
+      # The key Murmur uses to reach the Webapp's API. umbrelOS derives one per Umbrel.
+      HERMES_DASHBOARD_SESSION_TOKEN: "${HERMES_WEBAPP_KEY:?set HERMES_WEBAPP_KEY}"
+      # The dashboard, for Murmur 0.19 and older only, on the container network with no sign-in
+      # of its own. Not published, not behind the app proxy.
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_PORT: "18789"
-      # Umbrel's app proxy is the user-facing auth boundary. This env var tells
-      # our image-layer patch to avoid Hermes' own dashboard login so users do
-      # not get prompted twice. Never expose the raw container port publicly.
       HERMES_UMBREL_APP_PROXY_AUTH: "1"
-      # Chat still uses the official TUI, but this shim runs first-time setup
-      # automatically before handing off to upstream's bundled TUI.
-      HERMES_TUI_DIR: "/app/umbrel-tui"
-      HERMES_UPSTREAM_TUI_ENTRY: "/opt/hermes/ui-tui/dist/entry.js"
       # Bring up the default gateway service on first boot of a fresh volume.
       HERMES_GATEWAY_BOOTSTRAP_STATE: "running"
       # Umbrel app name used in the agent's Umbrel guidance (umbrelOS paths such
       # as Files -> Apps -> <name>). Apps that bundle this image set their own.
       UMBREL_APP_NAME: "Hermes Agent"
     ports:
-      # Expose local dev on 18790 to match the Umbrel app port; the dashboard listens on 18789.
-      - "127.0.0.1:18790:18789"
+      # Expose local dev on 18790 to match the Umbrel app port; the Webapp listens on 9120.
+      - "127.0.0.1:18790:9120"
     volumes:
       - ./data:/opt/data
     command: ["gateway", "run"]
