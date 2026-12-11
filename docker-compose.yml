@@ -2,7 +2,7 @@ services:
   # Hermes's Webapp and messaging gateway, supervised by upstream s6, as the Hermes Agent app runs them.
   web:
     build: .
-    image: hermes-agent-umbrel:v1.0.0
+    image: hermes-agent-umbrel:v1.0.1
     container_name: hermes
     hostname: hermes # Shell prompt shows "hermes@hermes" instead of "hermes@<container-id>"
     restart: unless-stopped
