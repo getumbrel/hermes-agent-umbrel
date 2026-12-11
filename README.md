@@ -159,6 +159,24 @@ Hermes stops a step by its thread: it notes the thread's number, and the step ch
 
 It's carried until upstream Hermes keeps a stop with its thread: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_thread_interrupts.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/routines.contract.ts`, "a routine removed while it runs").
 
+## A wake in a long chat
+
+Hermes writes some messages in the person's place, to start a turn of its own: helpers it sent off are back, a command it left running has finished. It marks each one, so every app draws it as what it is. When Hermes 1.0 summarized a long chat, it could lose that mark two ways:
+
+- Each turn, Hermes's gateway hands the agent the chat as it rebuilds it from what's saved, and that copy left out every message's mark and notes. The summary then saved the messages it kept again from that copy, so all of them lost both.
+- It folded the summary into the wake, and then every way of reading the chat back dropped the mark.
+
+Either way the wake read as the person's own message. The Webapp and Murmur showed the helpers' raw report as something the person sent, and Murmur never saw the helpers come back. The person's messages and the replies lost their notes the same way: their reactions, and in a group room the task a message belongs to.
+
+`patch-umbrel-folded-wakes.py` keeps the mark:
+
+- The gateway's copy of the chat keeps each message's mark and notes, so a summary saves them again with it. Hermes never sends either to the model; its agent now reads a wake as Hermes's own, as it already did outside the gateway.
+- A wake with the summary folded in reads back as the wake alone, still marked.
+
+A message a summary already saved bare before this stays bare; Murmur still tells a helpers-back or finished-command wake saved so by its words.
+
+It's carried until upstream Hermes keeps a wake's mark through a summary: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_folded_wakes.py`, and Murmur's contract suite checks it end to end (`test/contract/chat.contract.ts`, "is back once Hermes has summarized the chat it came back in" and "…folded its summary…").
+
 ## License
 
 MIT

@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -128,6 +128,14 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-late-steer.py && rm /app/patc
 # number, failed at once ("MCP call interrupted: user sent a new message").
 # Drop it once upstream keeps a stop with its thread.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-thread-interrupts.py && rm /app/patch-umbrel-thread-interrupts.py
+# Keep a wake a wake once Hermes summarizes a long chat: the gateway replayed the chat to the agent
+# without its messages' marks and notes, a summary saved the messages it kept again from that copy,
+# and a wake it folded the summary into lost its mark on every read. A helpers-back wake read as a
+# message the person sent, its raw report shown, and its helpers never came back; reactions and a
+# group room's task names went with the notes.
+# Drop it once upstream's gateway replay keeps display_kind and display_metadata (gateway/run.py,
+# _build_replay_entry) and its summary projections keep a wake's kind (see the file for the issue).
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-folded-wakes.py && rm /app/patch-umbrel-folded-wakes.py
 RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 
