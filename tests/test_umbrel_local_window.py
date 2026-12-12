@@ -2,7 +2,8 @@
 chats may take.
 
 Run on the image's Python, like the plugin suite. A developer environment without Hermes skips
-these integration checks. The router here answers the way llama.cpp's router (b12144) does.
+these integration checks. The router here answers the way llama.cpp's router (b12144) does. Hermes
+reads a router's windows itself since v1.0.1; those tests stay to catch it going back.
 """
 
 import importlib.util

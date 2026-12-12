@@ -1,8 +1,8 @@
 # Hermes Agent on Umbrel
 # Thin Umbrel context layer on the official Hermes Agent image
 
-# To update: docker buildx imagetools inspect nousresearch/hermes-agent:v1.0.0
-FROM nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
+# To update: docker buildx imagetools inspect nousresearch/hermes-agent:v1.0.2
+FROM nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
 
 USER root
 
@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-proxy-auth.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -90,9 +90,6 @@ COPY umbrel-context/plugins/murmur-screen /opt/hermes/plugins/murmur-screen
 # signs a browser in by itself. Inert unless the app sets HERMES_UMBREL_SIGNIN=1.
 COPY umbrel-context/plugins/umbrel-signin /opt/hermes/plugins/umbrel-signin
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/patch-umbrel-update-message.py
-# The Hermes Agent app keeps its dashboard, open on the app's container network only, for Murmur
-# 0.19 and older; the gateway and its Webapp keep their sign-in.
-RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-proxy-auth.py && rm /app/patch-umbrel-proxy-auth.py
 # The Webapp as the Hermes Agent app's face: no sign out (umbrelOS's login is the sign-in), no
 # microphone buttons where the browser has no microphone, no false remote-display notice, and
 # About says where updates come from. Hermes serves the bundle as this image leaves it.
@@ -104,10 +101,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-wake-word.py && rm /app/patch
 # Size local model windows to the memory that's free (and inside the container's
 # limit), not the memory installed, so small Umbrels don't OOM on a 256K window.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-memory.py && rm /app/patch-umbrel-local-memory.py
-# Give the agent the window its local model runs with, not the one the model was trained for, and
-# give each request the whole window, so long local chats get summarized in time and chats running
-# at once wait their turn instead of failing. Chats waiting their turn are kept in the RAM that's free.
-# Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/155853.
+# Give each request to a local model the whole window, so chats running at once wait their turn
+# instead of failing, and keep the chats waiting their turn in the RAM that's free. Read llama.cpp's
+# refusal when a chat outgrows its window, so the chat is summarized instead of refused again.
+# Drop it once upstream does all three (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-window.py && rm /app/patch-umbrel-local-window.py
 # Let a local model reuse what it has already read: the same tools before and after it loads, so
 # a chat doesn't read the agent's ~13K-token start again (minutes on a CPU or integrated graphics).
