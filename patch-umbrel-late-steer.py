@@ -38,7 +38,7 @@ AUTHORITY_PATH = Path(os.environ.get("HERMES_SESSION_AUTHORITY_PATH", "/opt/herm
 # 1. Closed once the finalizer drains, open again for the next turn.
 STEER_APPEND = """        cleaned = text.strip()
         with _ic_lock(self, "_pending_steer_lock"):
-            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned)])
+            _set_steer_parts(self, _steer_parts(self) + [SteerPart(ticket, cleaned, voice)])
 """
 STEER_APPEND_UNLESS_CLOSED = """        cleaned = text.strip()
         with _ic_lock(self, "_pending_steer_lock"):
@@ -46,18 +46,22 @@ STEER_APPEND_UNLESS_CLOSED = """        cleaned = text.strip()
             # as the next message rather than held until one comes (umbrel: patch-umbrel-late-steer).
             if ticket is None and vars(self).get("_steer_closed"):
                 return False
-            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned)])
+            _set_steer_parts(self, _steer_parts(self) + [SteerPart(ticket, cleaned, voice)])
 """
 LEFTOVER_DRAIN = """        with _ic_lock(self, "_pending_steer_lock"):
             parts = _steer_parts(self)
-            _set_steer_parts(self, [part for part in parts if part[0] is not None])
-        return "\\n".join(text for ticket, text in parts if ticket is None) or None
+            _set_steer_parts(self, [part for part in parts if part.ticket is not None])
+        leftover = [part for part in parts if part.ticket is None]
+        self._steer_leftover_voices = [part.voice for part in leftover]  # voice_turn_route.note_leftover_aside
+        return "\\n".join(part.text for part in leftover) or None
 """
 LEFTOVER_DRAIN_CLOSES = """        with _ic_lock(self, "_pending_steer_lock"):
             parts = _steer_parts(self)
-            _set_steer_parts(self, [part for part in parts if part[0] is not None])
+            _set_steer_parts(self, [part for part in parts if part.ticket is not None])
             self._steer_closed = True
-        return "\\n".join(text for ticket, text in parts if ticket is None) or None
+        leftover = [part for part in parts if part.ticket is None]
+        self._steer_leftover_voices = [part.voice for part in leftover]  # voice_turn_route.note_leftover_aside
+        return "\\n".join(part.text for part in leftover) or None
 
     def _reopen_steer(self) -> None:
         \"\"\"A new turn takes steers again (umbrel: patch-umbrel-late-steer).\"\"\"
