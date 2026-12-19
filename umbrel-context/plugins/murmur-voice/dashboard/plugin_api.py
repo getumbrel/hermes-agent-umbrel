@@ -66,7 +66,7 @@ router = APIRouter()
 
 CALLS_URL = "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas"
 CONTROL_URL = "wss://api.openai.com/v1/live/{call}"
-MODEL = "gpt-live-1-codex"
+MODEL = "gpt-live-1.1-codex"  # what Codex sends on its voice call (gpt-live-1 is deprecated)
 MAX_SAID = 2_000
 VOICES = ("arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale")
 DEFAULT_VOICE = "cove"
