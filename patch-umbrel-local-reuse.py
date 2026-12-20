@@ -11,8 +11,10 @@ so the ~13K tokens every chat starts with take ten minutes whenever they can't b
    says Qwen3.5 sees. So the first turn after Hermes starts offered vision_analyze (and browser
    tools that mention it), and every later turn didn't. Qwen3.5's chat template puts the tools
    first, so the first and second chats shared only their first ~300 tokens, and the second read
-   all 13K again. Hermes gives a model a vision projector only from its catalog's companions, so a
-   model from anywhere else (Murmur downloads its picks from Hugging Face) never sees.
+   all 13K again. From Hermes 1.0.8 a model from outside the catalog sees when a projector is
+   declared for it or lies beside it (sideload.py), and upstream answers yes then; otherwise it
+   still says "don't know", so that is answered no here. Murmur downloads its picks from Hugging
+   Face without a projector.
 
 2. Hermes unloads a model after 15 idle minutes, and stops it with Hermes, and everything the model
    had read went with it: the next message, even in the same chat, read all ~13K tokens again.
@@ -48,18 +50,12 @@ HELPERS_PATH = _hermes_file("HERMES_CHAT_HELPERS_PATH", "agent/chat_completion_h
 TITLE_PATH = _hermes_file("HERMES_TITLE_GENERATOR_PATH", "agent/title_generator.py")
 
 # 1. A staged model from outside the catalog never sees.
-VISION_UNKNOWN = """        entry = entry_for_model(model_id)
-        if entry is None:
-            return None
-        return (entry.mmproj is not None
+VISION_UNKNOWN = """            return True if "mmproj" in companions_for_model_id(model_id) else None
 """
-VISION_NOT_CATALOG = """        entry = entry_for_model(model_id)
-        if entry is None:
-            # Hermes loads a vision projector only with its catalog's models, so a model from
-            # anywhere else can't see, loaded or not. Answering here rather than leaving it to
-            # cloud catalogs keeps the tools the same before and after the model loads. (Umbrel patch)
-            return False
-        return (entry.mmproj is not None
+VISION_NOT_CATALOG = """            # Without a projector beside it or declared for it, Hermes loads none, so the model can't
+            # see, loaded or not. Answering here rather than leaving it to cloud catalogs keeps the
+            # tools the same before and after the model loads. (Umbrel patch)
+            return "mmproj" in companions_for_model_id(model_id)
 """
 
 # 2. Keep what a model has read across an unload or a restart.

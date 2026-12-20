@@ -28,18 +28,24 @@ MODEL = "Qwen3.5-4B-Q4_K_M"
 
 @unittest.skipIf(capabilities is None, "needs Hermes (run on the image's Python)")
 class SameToolsBeforeAndAfterLoading(unittest.TestCase):
-    def verdict(self, *, staged=True, loaded=None, catalog=None):
+    def verdict(self, *, staged=True, loaded=None, catalog=None, companions=None):
         with mock.patch("hermes_cli.local_runtime.bootstrap.staged_model_ids",
                         return_value={MODEL} if staged else set()), \
              mock.patch.object(capabilities, "_props_modalities", return_value=loaded), \
-             mock.patch("hermes_cli.local_runtime.catalog.entry_for_model", return_value=catalog):
+             mock.patch("hermes_cli.local_runtime.catalog.entry_for_model", return_value=catalog), \
+             mock.patch("hermes_cli.local_runtime.sideload.companions_for_model_id",
+                        return_value=companions or {}):
             return capabilities.managed_model_supports_vision(MODEL)
 
-    def test_a_model_from_outside_the_catalog_never_sees(self):
+    def test_a_model_from_outside_the_catalog_without_a_projector_never_sees(self):
         # Murmur's picks come from Hugging Face without a projector: before the model loads,
         # the answer is the one llama.cpp gives once it has.
         self.assertIs(self.verdict(loaded=None), False)
         self.assertIs(self.verdict(loaded=False), False)
+
+    def test_one_with_a_projector_beside_it_sees(self):
+        # Hermes 1.0.8 attaches a projector declared for a sideloaded model or lying beside it.
+        self.assertIs(self.verdict(loaded=None, companions={"mmproj": Path("/m/mmproj-F16.gguf")}), True)
 
     def test_the_loaded_server_still_has_the_last_word(self):
         self.assertIs(self.verdict(loaded=True), True)

@@ -76,8 +76,8 @@ class LateSteer(unittest.TestCase):
         agent = make_agent()
         agent._drain_leftover_steer()
         authority = SimpleNamespace(
-            sessions={}, adopted={}, delivered_stops={}, pending_stops={},
-            pending_steers={"local-1": (2, [("And a window seat", None)])},
+            profile_id="default", sessions={}, adopted={}, delivered_stops={}, pending_stops={},
+            pending_steers={"local-1": (2, [("And a window seat", None, None)])},
         )
         SessionAuthority.adopt_agent(authority, "local-1", 2, agent)
         self.assertEqual(authority.adopted["local-1"], (2, agent))

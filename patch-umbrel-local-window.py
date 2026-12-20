@@ -7,7 +7,8 @@ window from the router since v1.0.1 (upstream's fix for
 https://github.com/NousResearch/hermes-agent/issues/155853), so the agent plans against the window
 the model really has. Three things are still left to this image:
 
-1. agent/model_metadata.py, parse_context_limit_from_error: read llama.cpp's overflow wording,
+1. agent/model_metadata_cache.py (agent/model_metadata.py before Hermes 1.0.8),
+   parse_context_limit_from_error: read llama.cpp's overflow wording,
    "request (68920 tokens) exceeds the available context size (65536 tokens)", so if the window
    ever shrinks under a live chat (a re-plan while the model was idle), the agent takes the real
    limit and summarizes instead of retrying against the old one.
@@ -40,7 +41,7 @@ import os
 
 
 METADATA_PATH = Path(
-    os.environ.get("HERMES_MODEL_METADATA_PATH", "/opt/hermes/agent/model_metadata.py")
+    os.environ.get("HERMES_MODEL_METADATA_PATH", "/opt/hermes/agent/model_metadata_cache.py")
 )
 PRESETS_PATH = Path(
     os.environ.get("HERMES_PRESETS_PATH", "/opt/hermes/hermes_cli/local_runtime/presets.py")
@@ -49,11 +50,14 @@ HARDWARE_PATH = Path(
     os.environ.get("HERMES_HARDWARE_PATH", "/opt/hermes/hermes_cli/local_runtime/hardware.py")
 )
 
-# 1. llama.cpp's overflow error names the window.
-LIMIT_PATTERNS = """    patterns = (
+# 1. llama.cpp's overflow error names the window. Its wording has no throughput or output words, so
+# it takes the parser's ordinary branch.
+LIMIT_PATTERNS = """    else:
+        patterns = (
 """
-LIMIT_PATTERNS_LLAMACPP = """    patterns = (
-        r'available context size\\s*\\((\\d{4,})',  # llama.cpp: "exceeds the available context size (65536 tokens)" (Umbrel patch)
+LIMIT_PATTERNS_LLAMACPP = """    else:
+        patterns = (
+            r'available context size\\s*\\((\\d{4,})',  # llama.cpp: "exceeds the available context size (65536 tokens)" (Umbrel patch)
 """
 
 # 2. One slot per model.
