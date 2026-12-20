@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -117,6 +117,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-intel-graphics.py && rm /app/
 # needs a 13.5 driver for them and Hermes fell back to the integrated graphics or the CPU.
 # Drop it once upstream picks a CUDA build the machine's driver can load (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-cuda-12.py && rm /app/patch-umbrel-cuda-12.py
+# A machine that fell back to a lesser llama.cpp build (the integrated graphics on a GTX 16 card,
+# before the patch above) hears that a better one runs here, so choosing a model moves it up.
+# Drop it once upstream counts a better build as an update (see the file).
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-better-engine.py && rm /app/patch-umbrel-better-engine.py
 # Keep an agent's export as it is after its browser filled a saved card: the card's values are kept
 # from the model, and that scrub ran over the exported files too ("hue": 120 lost its "12").
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/149596.
