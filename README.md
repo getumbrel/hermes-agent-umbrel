@@ -136,6 +136,10 @@ On a CPU or integrated graphics, a local model lives in system RAM beside every 
 
 Murmur's model suggestions read the same free memory (`/api/local-models/hardware`). The tests run on the image's own Python (`tests/test_umbrel_local_memory.py`).
 
+On a discrete card, Hermes can use `override-tensor` to put selected weights in system RAM. The vision projector loads after the text model and its context, when the card may have too little memory left. `patch-umbrel-local-load.py` adds `mmproj-offload = false` only when a preset has both `override-tensor` and `mmproj`. This preserves Hermes's tensor placement and runs the projector on the CPU. The projector uses system RAM and may take longer to process images.
+
+For a failed chat load, the patch checks the managed router's error and the newly started child's CUDA allocation failure in `llama-server.log`. When both match, Hermes ends the reply with `local_model_out_of_memory` before a retry can start another child. Check the router's error and log format on llama.cpp upgrades. Tests live in `tests/test_umbrel_local_load.py`.
+
 ## The window local models run with
 
 Hermes runs local models through llama.cpp's router, each with the window Hermes planned for the memory there is, often 64K where the model was trained for 262,144 tokens. Since v1.0.1 Hermes reads that window from the router ([NousResearch/hermes-agent#155853](https://github.com/NousResearch/hermes-agent/issues/155853)), so the agent summarizes a long chat in time. Each model still gets llama.cpp's default of four slots sharing that one window, so a routine and a chat running at once can fail with "failed to find free space in the KV cache". `patch-umbrel-local-window.py`:

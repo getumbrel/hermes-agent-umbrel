@@ -13,8 +13,8 @@ so the ~13K tokens every chat starts with take ten minutes whenever they can't b
    first, so the first and second chats shared only their first ~300 tokens, and the second read
    all 13K again. From Hermes 1.0.8 a model from outside the catalog sees when a projector is
    declared for it or lies beside it (sideload.py), and upstream answers yes then; otherwise it
-   still says "don't know", so that is answered no here. Murmur downloads its picks from Hugging
-   Face without a projector.
+   still says "don't know", so that is answered no here. Hermes can also fetch a projector for
+   a model Murmur picks from Hugging Face.
 
 2. Hermes unloads a model after 15 idle minutes, and stops it with Hermes, and everything the model
    had read went with it: the next message, even in the same chat, read all ~13K tokens again.
@@ -125,7 +125,7 @@ def keep_slot(post, model_id: str, *, holds_chat: bool, timeout_s: int = 120) ->
             saving.unlink()
 
 
-def restore_slot(base: str, api_key: str, model_id: str, timeout_s: int = 600) -> None:
+def restore_slot(base: str, api_key: str, model_id: str, timeout_s: int = 600) -> urllib.error.HTTPError | None:
     """Before a model's first request since it left memory, give it back what it had read, so the
     request reads only what's new. Taken once: the next request finds nothing. The router loads
     the model for this, as it would for the request. (Umbrel patch)"""
@@ -144,7 +144,10 @@ def restore_slot(base: str, api_key: str, model_id: str, timeout_s: int = 600) -
         logger.info("%s took back the %s tokens it had read (%.1fs)", model_id,
                     result.get("n_restored"), (result.get("timings") or {}).get("restore_ms", 0) / 1000)
     except Exception as exc:
-        logger.info("%s reads its prompt again: what it had read didn't load back: %s", model_id, exc)
+        logger.info("%s couldn't restore its slot: %s", model_id, exc)
+        # A restore can be the request that loads the model. Let the caller check a load failure.
+        if isinstance(exc, urllib.error.HTTPError):
+            return exc
     finally:
         with suppress(OSError):
             taken.unlink()
@@ -209,7 +212,7 @@ LOCAL_RESTORE = '''def _managed_router(base_url: object) -> tuple[str, str] | No
     return root
 
 
-def restore_kept_slot(agent, model: object) -> None:
+def restore_kept_slot(agent, model: object) -> urllib.error.HTTPError | None:
     """Before a request to the managed server, give its model back what it had read before it
     was last unloaded or stopped (supervisor.restore_slot). Never breaks the request. (Umbrel patch)"""
     try:
@@ -217,7 +220,7 @@ def restore_kept_slot(agent, model: object) -> None:
 
         root = _managed_router(getattr(agent, "base_url", None))
         if root and model:
-            restore_slot(root[0], root[1], str(model))
+            return restore_slot(root[0], root[1], str(model))
     except Exception:
         logger.debug("kept slot not restored", exc_info=True)
 
