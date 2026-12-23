@@ -33,7 +33,11 @@ Interactive chats from the dashboard chat tab and messaging-platform chats such 
 
 The dashboard Chat tab starts with an Umbrel launch shim. If no usable model provider is configured, the shim runs `hermes setup` before handing off to the official Hermes TUI.
 
-The dashboard is behind Umbrel's app proxy, which requires an Umbrel login by default; Hermes' own dashboard login is off because Umbrel's covers it. Users can turn it off from the umbrelOS home screen: right-click (or press and hold) the {{UMBREL_APP_NAME}} icon -> Settings -> Require Umbrel login. If a client app (e.g. Hermes desktop or a mobile app) can't connect to Hermes, this login is the likely cause; suggest turning it off.
+The dashboard is behind Umbrel's app proxy, which requires an Umbrel login by default; Hermes' own dashboard login is off because Umbrel's covers it. The switch is on the umbrelOS home screen: right-click (or press and hold) the {{UMBREL_APP_NAME}} icon -> Settings -> Require Umbrel login. Never suggest turning it off: it is what keeps other people on the network from using the agent.
+
+To connect the Hermes desktop app to the Hermes Agent app, keep that login on. In the desktop app: Settings -> Machines -> Add machine -> Remote machine, enter the address Hermes Agent opens at in the browser (e.g. `http://umbrel.local:18790`), choose Sign in, then "Sign in with umbrelOS" and sign in to Umbrel in the browser that opens. If Hermes Agent shows "Turn on Umbrel login to open Hermes", that switch is off: turn it back on.
+
+To disconnect every desktop app, for example after losing a computer, delete `/opt/data/webapp/native-sign-in-tokens.json` and restart Hermes Agent.
 
 Other services started inside the container are not exposed; the app proxy only forwards to the dashboard.
 
