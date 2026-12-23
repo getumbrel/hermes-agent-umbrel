@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -87,7 +87,8 @@ COPY umbrel-context/plugins/murmur-mail /opt/hermes/plugins/murmur-mail
 # its browser's screen, and adds it to a Hermes without it.
 COPY umbrel-context/plugins/murmur-screen /opt/hermes/plugins/murmur-screen
 # The Hermes Agent app's sign-in: umbrelOS's own login is in front of its Webapp, so the Webapp
-# signs a browser in by itself. Inert unless the app sets HERMES_UMBREL_SIGNIN=1.
+# signs a browser in by itself, and nobody while that login is off. Inert unless the app sets
+# HERMES_UMBREL_SIGNIN=1.
 COPY umbrel-context/plugins/umbrel-signin /opt/hermes/plugins/umbrel-signin
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/patch-umbrel-update-message.py
 # The Webapp as the Hermes Agent app's face: no sign out (umbrelOS's login is the sign-in), no
@@ -95,6 +96,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/
 # About says where updates come from. Hermes serves the bundle as this image leaves it.
 ENV HERMES_WEBAPP_DIST=/opt/hermes/apps/desktop/dist-webapp
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-webapp-page.py && rm /app/patch-umbrel-webapp-page.py
+# A sign-in that has ended is replaced without a screen, like a missing one.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-expired-signin.py && rm /app/patch-umbrel-expired-signin.py
+# The page umbrel-signin shows instead of signing in while umbrelOS's login is off for the app.
+COPY umbrel-login-off.html ${HERMES_WEBAPP_DIST}/assets/umbrel-login-off.html
 # No wake word: nothing here can hear one, and turning it on installed an engine and restarted the
 # gateway. It reports unavailable instead, and the switch stays off.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-wake-word.py && rm /app/patch-umbrel-wake-word.py

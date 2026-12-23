@@ -14,6 +14,9 @@ services:
       # umbrelOS's login is the sign-in: the Webapp signs a browser in by itself. Never expose
       # the raw container port publicly.
       HERMES_UMBREL_SIGNIN: "1"
+      # On an Umbrel, the app's own address, where the sign-in checks that umbrelOS's login is on.
+      # There's no such login here, and the port below is only open to this computer.
+      HERMES_UMBREL_LOGIN_URL: "none"
       # The key Murmur uses to reach the Webapp's API. umbrelOS derives one per Umbrel.
       HERMES_DASHBOARD_SESSION_TOKEN: "${HERMES_WEBAPP_KEY:?set HERMES_WEBAPP_KEY}"
       # Bring up the default gateway service on first boot of a fresh volume.
