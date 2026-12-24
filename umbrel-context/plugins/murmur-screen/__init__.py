@@ -25,7 +25,9 @@ code, so they stay.
 
 It also opens the agent's browser the way the person watches it, maximized on the screen without
 Chrome for Testing's bar (its launcher, `chromium`), so that's the same on any Hermes, and keeps the
-agent's own tab in front there.
+agent's own tab in front there. And the pages in it are told that a program is driving only while one
+is (driving.py), so a site that turns programs away, like Google's sign-in, takes the person who has
+taken over.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, MutableMapping, Optional
+
+from . import driving
 
 log = logging.getLogger(__name__)
 
@@ -345,6 +349,56 @@ def after_a_step(tool_name: str = "", **_: Any) -> None:
         log.debug("murmur-screen: couldn't tell whether to show the agent's tab", exc_info=True)
 
 
+# ── Who's driving ───────────────────────────────────────────────────────────────────────────────
+# driving.py has the why and the how. A browser that's opened on the screen is told from the start (see
+# install_current_launcher), and as each step begins, so is one the agent didn't open (the person did, from
+# the screen's Browser icon) or was just handed back.
+
+
+def _says_who_drives() -> bool:
+    """This Hermes has what that takes. One before 1.0 doesn't tell a plugin that a step begins, so there
+    the browser is left as it was, saying it's automated all the time."""
+    try:
+        from hermes_cli.plugins import VALID_HOOKS
+    except ImportError:
+        return False
+    return "on_tool_start" in VALID_HOOKS and driving.can_say_so()
+
+
+def _tell_pages(user_data_dir: str, *, opening: bool = False) -> Optional[threading.Event]:
+    from hermes_constants import get_hermes_home
+    from tools.bot_desktop import lease
+
+    browsers = _browser_launcher().build_chromium_argv.browsers  # What our wrapper there has.
+    home = str(get_hermes_home())  # Whose screen it is, for a thread that has no agent of its own.
+    return browsers.tell(user_data_dir, lambda: lease.get(home).holder != lease.HUMAN, opening=opening)
+
+
+def before_a_step(tool_name: str = "", **_: Any) -> None:
+    """As the agent starts a step on its screen: the pages open there have heard that it's driving."""
+    try:
+        if not (tool_name.startswith("browser_") or tool_name == "computer_use") or not _screen_running() or _human_holds():
+            return
+        from tools.bot_desktop import browser
+
+        heard = _tell_pages(str(browser.profile_dir()))
+        if heard is not None:
+            heard.wait(driving.ANSWERS_WITHIN_S)
+    except Exception:
+        log.debug("murmur-screen: couldn't tell the pages that the agent is driving", exc_info=True)
+
+
+def _opens_quiet(argv: list[str], user_data_dir: str) -> list[str]:
+    """The browser about to open on the screen, not saying it's automated by itself: that's said here."""
+    try:
+        if _says_who_drives():
+            _tell_pages(user_data_dir, opening=True)
+            return driving.opens_quiet(argv)
+    except Exception:
+        log.debug("murmur-screen: the browser says it's automated all the time", exc_info=True)
+    return argv
+
+
 def when_to_ask(session: Any) -> str:
     """The lines a new chat starts with, when its agent can ask for a hand: its browser is on the
     screen and the chat can show it. Otherwise nothing, so other chats don't pay for them."""
@@ -376,11 +430,13 @@ RUNS = "MURMUR_SCREEN_BROWSER"  # what the launcher runs
 _before: dict[str, Optional[str]] = {}
 
 
-def install_current_launcher() -> Optional[Callable[[], None]]:
+def install_current_launcher(version: str = "") -> Optional[Callable[[], None]]:
     """v0.23 removed AGENT_BROWSER_EXECUTABLE_PATH. Wrap its argv builder in memory instead:
     keep Hermes's binary selection, sandbox flags and process tracking, and pass that selected binary
     to our shell launcher. No user config is written. A shared gateway can load one plugin instance
     per profile; only enabled profiles' screen launches are wrapped, and the last unload restores it.
+    A copy of another `version` puts its wrapper in the place of the one there, for all of them, so an
+    update counts from the next launch on, not from the next time Hermes starts.
     The screen's Browser icon runs a command of its own (tools.bot_desktop.browser.dock_argv), which
     the screen takes from Hermes as it starts, so that one goes through the launcher too.
     """
@@ -400,10 +456,17 @@ def install_current_launcher() -> Optional[Callable[[], None]]:
         original = getattr(browser_launcher, "build_chromium_argv", None)
         if original is None or not os.access(LAUNCHER, os.X_OK):
             return None
+        # Whoever tells the pages in an open browser (driving.py), kept where this version finds it again:
+        # Hermes loads every plugin anew whenever one is installed.
+        browsers = browser_launcher.__dict__.setdefault(f"_murmur_screen_browsers_{version}", driving.Browsers())
         marker = "_murmur_screen_launchers"
         state = getattr(original, marker, None)
+        owners: dict[object, tuple[str, str]] = {}
+        if state is not None and getattr(original, "browsers", None) is not browsers:
+            owners, unwrap = state
+            unwrap()
+            original, state = browser_launcher.build_chromium_argv, None
         if state is None:
-            owners: dict[object, tuple[str, str]] = {}
 
             def here() -> Optional[str]:
                 home = str(get_hermes_home().resolve())
@@ -414,7 +477,7 @@ def install_current_launcher() -> Optional[Callable[[], None]]:
                 argv = original(_not_the_launcher(executable), user_data_dir, headed=headed, **kwargs)
                 launcher = here()
                 if headed and launcher and _screen_running():
-                    return [launcher, "--murmur-browser", argv[0], *argv[1:]]
+                    return [launcher, "--murmur-browser", *_opens_quiet(argv, user_data_dir)]
                 return argv
 
             icon = getattr(screen_browser, "dock_argv", None)
@@ -423,7 +486,10 @@ def install_current_launcher() -> Optional[Callable[[], None]]:
                 # Built as the screen starts, so it can't wait for the screen to be running.
                 argv = icon(_not_the_launcher(executable), user_data_dir, **kwargs)
                 launcher = here()
-                return [launcher, "--murmur-browser", argv[0], *argv[1:]] if launcher else argv
+                if not launcher:
+                    return argv
+                # The person opens this one, so nothing is said in it until the agent's next step.
+                return [launcher, "--murmur-browser", *(driving.opens_quiet(argv) if _says_who_drives() else argv)]
 
             def unwrap():
                 if browser_launcher.build_chromium_argv is build:
@@ -433,6 +499,7 @@ def install_current_launcher() -> Optional[Callable[[], None]]:
 
             state = (owners, unwrap)
             setattr(build, marker, state)
+            build.browsers = browsers
             browser_launcher.build_chromium_argv = build
             if icon is not None:
                 screen_browser.dock_argv = dock_argv
@@ -505,9 +572,11 @@ def register(ctx) -> None:
     _surface = getattr(ctx, "session_surface", None)
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=ask_for_a_hand, check_fn=_uncached(_browser_on_screen), emoji="🙋")
     ctx.register_system_prompt_section("murmur-screen", when_to_ask)
-    restore = install_current_launcher()
+    restore = install_current_launcher(ctx.manifest.version)
     if restore is not None:
         ctx.on_unload(restore)
+        if _says_who_drives():
+            ctx.register_hook("on_tool_start", before_a_step)
     else:
         open_through_launcher()
         ctx.register_hook("on_session_start", lambda **_: open_through_launcher())

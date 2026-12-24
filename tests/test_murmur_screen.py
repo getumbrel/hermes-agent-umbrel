@@ -12,13 +12,15 @@ suite (test/contract/screen.contract.ts in getumbrel/murmur).
 from __future__ import annotations
 
 import importlib.util
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -36,6 +38,7 @@ def _load_package():
 
 
 screen = _load_package()
+driving = screen.driving
 
 
 class Clock:
@@ -173,11 +176,11 @@ class WhereTheChatIs(unittest.TestCase):
         self.assertTrue(screen._chat_shows_the_screen())
 
     def test_registering_keeps_the_surface_when_hermes_has_one(self):
-        ctx = Mock(spec=["register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware", "session_surface"])
+        ctx = Mock(spec=["manifest", "register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware", "session_surface"])
         with patch.object(screen, "install_current_launcher", return_value=lambda: None):
             screen.register(ctx)
         self.assertIs(screen._surface, ctx.session_surface)
-        older = Mock(spec=["register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware"])
+        older = Mock(spec=["manifest", "register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware"])
         with patch.object(screen, "install_current_launcher", return_value=lambda: None):
             screen.register(older)
         self.assertIsNone(screen._surface)
@@ -258,6 +261,7 @@ class TheBrowsersWindow(unittest.TestCase):
 
 class CurrentBrowserLauncher(unittest.TestCase):
     moved = False
+    says_who_drives = False
 
     def setUp(self):
         self.home = Path('/agents/one')
@@ -271,6 +275,7 @@ class CurrentBrowserLauncher(unittest.TestCase):
             'browser': SimpleNamespace(launcher=self.launcher) if self.moved else None,
         }))
         self.stack.enter_context(patch.object(screen, '_screen_running', return_value=True))
+        self.stack.enter_context(patch.object(screen, '_says_who_drives', side_effect=lambda: self.says_who_drives))
 
     def argv(self, headed=True):
         return self.launcher.build_chromium_argv('/chosen/chrome', '/profile', headed=headed, packaged=True, sandbox_bypass=True)
@@ -304,6 +309,35 @@ class CurrentBrowserLauncher(unittest.TestCase):
         second()
         second()
         self.assertIs(self.launcher.build_chromium_argv, self.original)
+
+    def test_an_updated_copys_launcher_takes_the_old_ones_place_for_every_agent(self):
+        one = screen.install_current_launcher("1")
+        self.home = Path('/agents/two')
+        two = screen.install_current_launcher("1")
+        old = self.launcher.build_chromium_argv
+        self.home = Path('/agents/one')
+        one()
+        one = screen.install_current_launcher("2")
+
+        self.assertIsNot(self.launcher.build_chromium_argv, old)
+        for self.home in Path('/agents/one'), Path('/agents/two'):
+            self.original.reset_mock()
+            self.assertEqual(self.argv()[:3], [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome'])
+            self.original.assert_called_once()  # In its place, not around it.
+        two()
+        one()
+        self.assertIs(self.launcher.build_chromium_argv, self.original)
+
+    def test_whoever_tells_the_pages_stays_through_a_reload_but_not_through_an_update(self):
+        def telling(version):
+            restore = screen.install_current_launcher(version)
+            self.addCleanup(restore)
+            return self.launcher.build_chromium_argv.browsers, restore
+
+        before, unload = telling("1")
+        unload()
+        self.assertIs(telling("1")[0], before)
+        self.assertIsNot(telling("2")[0], before)
 
     def test_unload_does_not_replace_a_later_plugins_builder(self):
         restore = screen.install_current_launcher()
@@ -339,6 +373,35 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.assertEqual(icon.dock_argv('/chosen/chrome', '/profile')[0], '/chosen/chrome')
         restore()
         self.assertIs(icon.dock_argv, dock_argv)
+
+    def test_the_browser_leaves_saying_whos_driving_to_the_plugin_from_the_moment_it_opens(self):
+        quiet = '--disable-blink-features=AutomationControlled'
+        icon = SimpleNamespace(dock_argv=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}'])
+        holders = {'/agents/one': 'agent', '/agents/two': 'human'}
+        self.stack.enter_context(patch.dict(sys.modules, {'tools.bot_desktop': SimpleNamespace(
+            browser=icon, lease=SimpleNamespace(HUMAN='human', get=lambda home: SimpleNamespace(holder=holders[home])),
+        )}))
+        tell = self.stack.enter_context(patch.object(driving.Browsers, 'tell'))
+        self.says_who_drives = True
+        screen.install_current_launcher()
+
+        self.assertEqual(icon.dock_argv('/chosen/chrome', '/profile'), [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome', quiet, '--user-data-dir=/profile'])
+        self.argv(headed=False)
+        tell.assert_not_called()  # Nothing to say yet in one the person opens, nor ever in one nobody sees.
+
+        self.assertEqual(self.argv(), [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome', quiet, '--user-data-dir=/profile', '--no-sandbox'])
+        (directory, agent_has_it), said = tell.call_args
+        self.assertEqual((directory, said), ('/profile', {'opening': True}))
+        # It goes by who has this agent's screen, wherever it's asked from.
+        self.home = Path('/agents/two')
+        self.assertTrue(agent_has_it())
+        holders['/agents/one'] = 'human'
+        self.assertFalse(agent_has_it())
+
+        # One that can't be told keeps saying it's automated, as it always has.
+        self.home = Path('/agents/one')
+        tell.side_effect = RuntimeError("can't start new thread")
+        self.assertNotIn(quiet, self.argv())
 
 
 class MovedBrowserLauncher(CurrentBrowserLauncher):
@@ -491,6 +554,259 @@ class TheAgentsTab(unittest.TestCase):
         finally:
             screen._screen_running, screen._human_holds, screen.to_the_front = saved
         self.assertEqual(shown, [True])
+
+
+class Chromium:
+    """A stand-in for a browser's DevTools: a page with a frame and a worker in it. It keeps what each connection
+    asked. What's `busy` never answers, like a worker that's in the middle of something."""
+
+    KINDS = {"page": "page", "popup": "page", "frame": "iframe", "worker": "worker"}
+
+    def __init__(self, profile, *, busy=("worker",)):
+        from websockets.sync.server import serve
+
+        self.asked, self.open, self.busy, self.opening = [], [], busy, []
+        self.server = serve(self.connection, "127.0.0.1", 0)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # Chromium notes where it answers in its profile, once it does.
+        Path(profile, "DevToolsActivePort").write_text(f"{self.server.socket.getsockname()[1]}\n/devtools/browser/one")
+
+    def connection(self, ws):
+        from websockets.exceptions import ConnectionClosed
+
+        asked = []
+        self.asked.append(asked)
+        self.open.append(ws)
+        with suppress(ConnectionClosed):
+            for raw in ws:
+                message = json.loads(raw)
+                asked.append((message.get("sessionId"), message["method"], message["params"]))
+                with suppress(ConnectionClosed):  # Whoever asked may have hung up; what they asked before that still counts.
+                    self.answer(ws, **message)
+        self.open.remove(ws)
+
+    def answer(self, ws, id, method, params, sessionId=None):
+        holds = params.get("waitForDebuggerOnStart")
+        if holds:
+            for target in {None: ["page"], "page": ["frame", "worker"]}.get(sessionId, []):
+                self.opens(target, ws)
+        if sessionId not in self.busy:
+            ws.send(json.dumps({"id": id, "result": {}}))
+        if holds is False:
+            # What it was still holding just then, it tells of a moment later.
+            for target in self.opening:
+                self.opens(target, ws)
+
+    def opens(self, target, ws=None):
+        self.says("Target.attachedToTarget", {"sessionId": target, "targetInfo": {"type": self.KINDS[target]}}, ws)
+
+    def says(self, event, about, ws=None):
+        (ws or self.open[-1]).send(json.dumps({"method": event, "params": about}))
+
+    def closes(self):
+        self.server.shutdown()
+        for ws in list(self.open):
+            ws.close()
+
+
+def eventually(check):
+    until = time.monotonic() + 3
+    while not check() and time.monotonic() < until:
+        time.sleep(0.01)
+    return check()
+
+
+class WhosDriving(unittest.TestCase):
+    """The browser's pages hear that a program drives it while the agent does, and only then."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profile, self.agent_has_it, self.browsers = tmp.name, True, driving.Browsers()
+        for name, seconds in {"TICK_S": 0.02, "CLOSED_AFTER_S": 0.1, "ANSWERS_WITHIN_S": 0.3}.items():
+            patcher = patch.object(driving, name, seconds)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def chromium(self, **how):
+        chromium = Chromium(self.profile, **how)
+        self.addCleanup(chromium.closes)
+        return chromium
+
+    def tell(self, **how):
+        return self.browsers.tell(self.profile, lambda: self.agent_has_it, **how)
+
+    @staticmethod
+    def follow(target, *, hold=True):
+        filter = driving.IN_A_PAGE if target else driving.IN_THE_BROWSER
+        return target, "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": hold, "flatten": True, "filter": filter}
+
+    @staticmethod
+    def go_on(target):
+        return target, "Runtime.runIfWaitingForDebugger", {}
+
+    def told(self, target):
+        return [(target, "Emulation.setAutomationOverride", {"enabled": True}), self.follow(target), self.go_on(target)]
+
+    @staticmethod
+    def starts_over(target):
+        return [(target, "Emulation.setAutomationOverride", {"enabled": False}), (target, "Runtime.evaluate", {"expression": driving.STARTS_OVER})]
+
+    def test_every_page_and_frame_hears_it_and_a_new_one_before_it_starts(self):
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        there = [self.follow(None), *self.told("page"), *self.told("frame"), self.go_on("worker")]
+        self.assertTrue(eventually(lambda: chromium.asked == [there]))
+        chromium.opens("popup")
+        self.assertTrue(eventually(lambda: chromium.asked == [there + self.told("popup")]))
+
+    def test_a_pages_worker_has_nothing_to_hear_and_goes_on(self):
+        """Chromium holds it at its start, as it does the page's frames."""
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        chromium.opens("worker")
+        self.assertTrue(eventually(lambda: chromium.asked[0][-2:] == [self.go_on("worker")] * 2))
+
+    def test_what_was_just_opening_isnt_left_standing_as_the_person_takes_over(self):
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        chromium.says("Target.detachedFromTarget", {"sessionId": "frame"})  # It's gone from the page.
+        chromium.opens("popup")
+        self.assertTrue(eventually(lambda: self.go_on("popup") in chromium.asked[0]))
+        there, chromium.opening = len(chromium.asked[0]), ["worker"]
+        self.agent_has_it = False
+        self.assertTrue(eventually(lambda: not chromium.open))
+        # And a page that opens now isn't told that a program is driving.
+        let_go = [*(self.follow(target, hold=False) for target in (None, "page", "popup")), *[self.go_on("worker")] * 3]
+        self.assertCountEqual(chromium.asked[0][there:][: len(let_go)], let_go)
+
+    def test_googles_sign_in_starts_over_with_the_person_once_all_else_is_let_go(self):
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        chromium.opens("popup")
+        self.assertTrue(eventually(lambda: self.go_on("popup") in chromium.asked[0]))
+        self.agent_has_it = False
+        self.assertTrue(eventually(lambda: not chromium.open))
+        # Asked of each page, never of a frame in one: which page is Google's sign-in, the page knows best.
+        self.assertEqual(chromium.asked[0][-4:], [*self.starts_over("page"), *self.starts_over("popup")])
+
+    @unittest.skipUnless(shutil.which("node"), "Hermes's images have Node")
+    def test_it_starts_over_on_its_way_to_the_same_place_and_nothing_else_does(self):
+        going, attempt = "continue=https%3A%2F%2Fmail.google.com%2Fmail%2Fu%2F0%2F&service=mail", "dsh=S1%3A2"
+        turned_down = f"{attempt}&epd=x&idnf=me%40example.com&rhlk=le&rrk=46"
+        lands = {
+            f"https://accounts.google.com/v3/signin/identifier?{going}&{attempt}": f"/v3/signin/identifier?{going}",
+            f"https://accounts.google.com/v3/signin/rejected?{going}&{turned_down}": f"/v3/signin/identifier?{going}",
+            f"https://accounts.google.com/v3/signin/challenge/pwd?TL=x&{going}&{attempt}": "where it is",
+            "https://accounts.google.com/signin/oauth/consent?part=x": None,
+            "https://myaccount.google.com/v3/signin/identifier": None,
+            "https://accounts.google.com.example.com/v3/signin/identifier": None,
+        }
+        script = """const [start, ...pages] = process.argv.slice(1)
+          console.log(JSON.stringify(pages.map((page) => {
+            const { origin, pathname, search } = new URL(page)
+            let lands = null
+            const location = { origin, pathname, search, reload: () => (lands = 'where it is'), replace: (to) => (lands = to) }
+            new Function('location', start)(location)
+            return lands
+          })))"""
+        ran = subprocess.run(["node", "-e", script, driving.STARTS_OVER, *lands], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(ran.stdout), list(lands.values()))
+
+    def test_it_stops_as_the_person_takes_over_and_starts_again_as_they_hand_it_back(self):
+        chromium = self.chromium()
+        heard = self.tell()
+        self.assertTrue(heard.wait(3))
+        self.agent_has_it = False
+        self.assertTrue(eventually(lambda: not chromium.open))
+        self.assertFalse(heard.is_set())
+        time.sleep(0.3)  # However long they have it.
+        self.assertEqual(len(chromium.asked), 1)
+        self.agent_has_it = True
+        self.assertTrue(self.tell().wait(3))
+        self.assertEqual(len(chromium.asked), 2)
+        self.assertTrue(eventually(lambda: chromium.asked[1] == chromium.asked[0][:8]))
+
+    def test_a_browser_on_its_way_up_is_told_as_it_opens(self):
+        self.assertIsNone(self.tell())  # There's none.
+        heard = self.tell(opening=True)
+        time.sleep(0.3)
+        self.assertFalse(heard.is_set())
+        chromium = self.chromium()
+        self.assertTrue(heard.wait(3))
+        self.assertEqual(len(chromium.asked), 1)
+
+    def test_one_connection_to_a_browser_however_many_steps_and_agents_ask(self):
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        self.assertIs(self.tell(), self.tell(opening=True))
+        time.sleep(0.1)
+        self.assertEqual(len(chromium.asked), 1)
+
+    def test_a_connection_that_drops_is_made_again(self):
+        chromium = self.chromium()
+        self.assertTrue(self.tell().wait(3))
+        chromium.open[0].close()
+        self.assertTrue(eventually(lambda: len(chromium.asked) == 2 and self.tell().is_set()))
+
+    def test_it_ends_with_the_browser_also_with_one_that_only_just_opened(self):
+        chromium = self.chromium()
+        heard = self.tell(opening=True)
+        self.assertTrue(heard.wait(3))
+        telling = self.browsers.telling[self.profile]
+        chromium.closes()
+        telling.join(3)
+        self.assertFalse(telling.is_alive())
+        self.assertEqual(self.browsers.telling, {})
+        self.assertTrue(heard.is_set())  # Nobody's left waiting.
+
+    def test_a_page_too_busy_to_answer_doesnt_hold_anyone_up(self):
+        chromium = self.chromium(busy=("page",))
+        for take in (lambda: self.tell().wait(3), lambda: eventually(lambda: not chromium.open)):
+            started = time.monotonic()
+            self.assertTrue(take())
+            self.assertLess(time.monotonic() - started, 1)
+            self.agent_has_it = False
+
+    def test_nobody_waits_for_a_worker(self):
+        with patch.object(driving, "ANSWERS_WITHIN_S", 60):
+            self.chromium(busy=("worker",))
+            self.assertTrue(self.tell().wait(3))
+
+    def test_the_switch_keeps_what_another_one_like_it_turned_off(self):
+        self.assertEqual(driving.opens_quiet(["chrome", "--a", "about:blank"]), ["chrome", "--disable-blink-features=AutomationControlled", "--a", "about:blank"])
+        self.assertEqual(
+            driving.opens_quiet(["chrome", "--disable-blink-features=One,Two", "--a", "--disable-blink-features=Two"]),
+            ["chrome", "--disable-blink-features=One,Two,AutomationControlled", "--a"],
+        )
+
+
+class AsAStepBegins(unittest.TestCase):
+    """The pages have heard by the time the agent acts, also in a browser it didn't open or was just handed back."""
+
+    def step(self, tool_name, *, running=True, person=False):
+        heard = Mock()
+        tools = {'tools.bot_desktop': SimpleNamespace(browser=SimpleNamespace(profile_dir=lambda: Path('/agents/one/browser')))}
+        with patch.dict(sys.modules, tools), patch.object(screen, '_screen_running', return_value=running), \
+                patch.object(screen, '_human_holds', return_value=person), patch.object(screen, '_tell_pages', return_value=heard) as tell:
+            screen.before_a_step(tool_name=tool_name, args={})
+        self.assertEqual(heard.wait.call_args_list, [((driving.ANSWERS_WITHIN_S,),)] if tell.called else [])
+        return [args for args, _ in tell.call_args_list]
+
+    def test_before_anything_it_does_on_its_screen(self):
+        for tool in ('browser_exec', 'browser_vault', 'computer_use'):
+            self.assertEqual(self.step(tool), [('/agents/one/browser',)])
+
+    def test_not_for_other_steps_nor_with_no_screen_nor_while_the_person_has_it(self):
+        self.assertEqual(self.step('web_search'), [])
+        self.assertEqual(self.step('browser_exec', running=False), [])
+        self.assertEqual(self.step('browser_exec', person=True), [])
+
+    def test_with_no_browser_open_there_is_nothing_to_wait_for(self):
+        with patch.object(screen, '_screen_running', return_value=True), patch.object(screen, '_human_holds', return_value=False), \
+                patch.dict(sys.modules, {'tools.bot_desktop': SimpleNamespace(browser=SimpleNamespace(profile_dir=lambda: '/p'))}), \
+                patch.object(screen, '_tell_pages', return_value=None):
+            screen.before_a_step(tool_name='browser_exec')
 
 
 class TypingWhatItsGiven(unittest.TestCase):
