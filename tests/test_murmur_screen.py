@@ -220,6 +220,39 @@ class WhenToAsk(unittest.TestCase):
         self.assertIn("take over your browser", first)
 
 
+class PutOnTheScreenLater(unittest.TestCase):
+    """Hermes keeps how the browser opens from the first time it looks, until it restarts."""
+
+    def setUp(self):
+        from browser import session_cloud
+
+        self.settings = session_cloud
+        self.section = {}
+        section = patch.object(session_cloud, "browser_section", lambda: self.section)
+        section.start()
+        self.addCleanup(section.stop)
+        session_cloud.reset_caches()
+        self.addCleanup(session_cloud.reset_caches)
+
+    def test_a_chat_before_murmur_put_the_browser_on_the_screen_doesnt_keep_it_off(self):
+        self.assertFalse(self.settings.is_headed_mode())
+        self.section = {"headed": True}
+        self.assertFalse(self.settings.is_headed_mode())  # Hermes's own memory of it: why this is needed.
+        self.assertTrue(screen._headed())
+        self.assertTrue(self.settings.is_headed_mode())  # The browser opens there too, not only the tool shows.
+
+    def test_and_the_other_way_round(self):
+        self.section = {"headed": True}
+        self.assertTrue(screen._headed())
+        self.section = {}
+        self.assertFalse(screen._headed())
+
+    def test_hermes_keeps_what_it_knows_while_nothing_changed(self):
+        with patch.object(self.settings, "reset_caches") as forgets:
+            screen._headed()
+        forgets.assert_not_called()
+
+
 class HowTheBrowserOpens(unittest.TestCase):
     """Hermes builds the command, and on the screen of an agent that has the plugin the launcher runs it."""
 

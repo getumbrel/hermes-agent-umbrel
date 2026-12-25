@@ -137,14 +137,26 @@ def _result(data: dict[str, Any]) -> str:
 # suite covers every one of them against a real Hermes.
 
 
+def _headed() -> bool:
+    """The agent's browser opens in a window (browser.headed). Hermes looks once and goes by that until it
+    restarts, and a chat may have made it look before Murmur put the browser on the screen. So when the
+    setting has changed since, Hermes looks again, for how it opens the browser too."""
+    from browser import session_cloud as settings
+    from hermes_constants import hermes_home_key
+    from utils.env import is_truthy_value
+
+    if settings.is_headed_mode() != settings.browser_cfg("headed", False, is_truthy_value):
+        settings.reset_caches(hermes_home_key())
+    return settings.is_headed_mode()
+
+
 def _browser_on_screen() -> bool:
     """The agent's browser opens on its screen: headed (browser.headed, or AGENT_BROWSER_HEADED), on a
     host with the screen's packages. The screen itself starts with the browser (bot_desktop.auto_start)."""
     try:
         from tools.bot_desktop import runtime
-        from tools.browser_session_cloud import is_headed_mode
 
-        return is_headed_mode() and runtime.is_supported_host() and not runtime.missing_binaries()
+        return _headed() and runtime.is_supported_host() and not runtime.missing_binaries()
     except Exception:
         log.debug("murmur-screen: couldn't tell whether the browser is on the screen", exc_info=True)
         return False

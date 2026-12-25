@@ -1,5 +1,5 @@
 name: murmur-screen
-version: 1.1.1
+version: 1.1.2
 description: Lets an agent, as a last resort, ask the person to take over its browser for a step only they can do, and wait until they hand it back.
 author: Umbrel
 provides_tools:
