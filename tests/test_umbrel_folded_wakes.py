@@ -177,19 +177,20 @@ class GatewayPath(unittest.TestCase):
         self.assertEqual((rows["Hello"].get("display_metadata"), rows["Hi"].get("display_metadata")), (YOURS, LOVED))
         self.assertIsNone(rows["Hello"].get("display_kind"))
 
-    def test_a_wake_merged_with_the_persons_next_message_stays_theirs(self):
-        # Nothing answered the wake, so the replay joins it to what the person sent next, unmarked on purpose
-        # (session_rules/turns.py, _merge_consecutive_users): a summary folded in must not mark it again.
+    def test_the_persons_message_after_an_unanswered_wake_stays_theirs(self):
+        # Hermes keeps the two apart (session_rules/user_provenance.py, can_fold_user_sources), so each keeps
+        # its own mark, or none: a summary folded into what the person sent must not make it Hermes's.
         self.db.append_message("chat", "user", REPORT, display_kind="async_delegation_complete", display_metadata=NOTES)
         self.db.append_message("chat", "user", "Book it")
-        merged = self.replayed()[-1]
-        self.assertEqual((merged["content"], merged.get("display_kind")), (REPORT + "\n\nBook it", None))
+        wake, theirs = self.replayed()[-2:]
+        self.assertEqual((wake["content"], wake.get("display_kind")), (REPORT, "async_delegation_complete"))
+        self.assertEqual((theirs["content"], theirs.get("display_kind")), ("Book it", None))
         for leading in (True, False):
             with self.subTest(leading=leading):
-                rows = self.summarized([fold(merged, leading)])
+                rows = self.summarized([fold(theirs, leading)])
                 [row] = [r for r in rows if r.get(COMPRESSED_SUMMARY_METADATA_KEY) and r["role"] == "user"]
                 self.assertIsNone(row.get("display_kind"))
-                self.assertEqual(row["display_content"], REPORT + "\n\nBook it")
+                self.assertEqual(row["display_content"], "Book it")
 
     def test_a_message_whose_words_changed_stays_as_it_is(self):
         self.db.append_message("chat", "user", REPORT, display_kind="async_delegation_complete", display_metadata=NOTES)

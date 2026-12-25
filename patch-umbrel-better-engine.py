@@ -7,7 +7,7 @@ stayed on its fallback after an image could run the better build: GTX 16 and RTX
 the integrated graphics (or the CPU) once patch-umbrel-cuda-12.py let them run on CUDA, because
 the Vulkan build was what got installed.
 
-hermes_cli/web_routers/local_models.py, local_models_status: ``update_available`` is also true
+hermes_cli/web_routers/local_models.py, _local_models_status: ``update_available`` is also true
 when Hermes chooses the build (the backend is "auto") and it would now install another backend's
 build than the one serving. Hermes's own app installs it from its update offer, and Murmur
 installs it the next time someone chooses a model on this machine. Either way the install job
@@ -28,7 +28,7 @@ ROUTES_PATH = Path(
 )
 
 HELPER_ANCHOR = """@router.get("/api/local-models/status")
-def local_models_status():
+def local_models_status(profile: Optional[str] = None):
 """
 HELPER = '''def _better_engine(section: dict, engine) -> bool:
     """Whether Hermes, choosing the build itself, would now install another backend's build than
