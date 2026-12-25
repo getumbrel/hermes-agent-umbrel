@@ -142,13 +142,13 @@ class Asking(unittest.TestCase):
         tool = SimpleNamespace(deadline_floor=None)
         hermes = SimpleNamespace(registry=SimpleNamespace(get_entry={screen.TOOL: tool}.get))
         with patch.dict(sys.modules, {"tools.registry": hermes}), patch.object(screen, "_surface"), \
-                patch.object(screen, "install_current_launcher", return_value=lambda: None):
+                patch.object(screen, "install_launcher", return_value=None):
             screen.register(Mock())
         self.assertGreater(tool.deadline_floor({}), 10 * screen.WAIT_S)
 
 
 class WhereTheChatIs(unittest.TestCase):
-    """Whether this turn's chat is in an app that shows the screen, on every Hermes the image runs."""
+    """Whether this turn's chat is in an app that shows the screen."""
 
     def setUp(self):
         self.saved = screen._surface
@@ -162,7 +162,7 @@ class WhereTheChatIs(unittest.TestCase):
         self.modules.stop()
 
     def test_a_gateway_hermes_says_it_by_the_chats_surface(self):
-        # 1.0's gateway: no session source, and the platform is "local" for every app.
+        # It sets no session source, and the platform is "local" for every app.
         self.env = {"HERMES_SESSION_PLATFORM": "local"}
         screen._surface = lambda: "desktop"
         self.assertTrue(screen._chat_shows_the_screen())
@@ -175,23 +175,14 @@ class WhereTheChatIs(unittest.TestCase):
         self.assertTrue(screen._chat_shows_the_screen())
         self.env = {"HERMES_SESSION_SOURCE": "telegram"}
         self.assertFalse(screen._chat_shows_the_screen())
-
-    def test_before_hermes_had_surfaces_too(self):
-        screen._surface = None
-        self.env = {"HERMES_SESSION_PLATFORM": "desktop"}
-        self.assertTrue(screen._chat_shows_the_screen())
         self.env = {}
         self.assertTrue(screen._chat_shows_the_screen())
 
-    def test_registering_keeps_the_surface_when_hermes_has_one(self):
+    def test_it_asks_the_context_it_was_registered_with(self):
         ctx = Mock(spec=["manifest", "register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware", "session_surface"])
-        with patch.object(screen, "install_current_launcher", return_value=lambda: None):
+        with patch.object(screen, "install_launcher", return_value=lambda: None):
             screen.register(ctx)
         self.assertIs(screen._surface, ctx.session_surface)
-        older = Mock(spec=["manifest", "register_tool", "register_system_prompt_section", "on_unload", "register_hook", "register_middleware"])
-        with patch.object(screen, "install_current_launcher", return_value=lambda: None):
-            screen.register(older)
-        self.assertIsNone(screen._surface)
 
 
 class WhenToAsk(unittest.TestCase):
@@ -229,74 +220,36 @@ class WhenToAsk(unittest.TestCase):
         self.assertIn("take over your browser", first)
 
 
-class TheBrowsersWindow(unittest.TestCase):
-    """Hermes's setting for the browser points at the launcher, which runs the one it pointed at."""
-
-    def setUp(self):
-        screen._before.clear()
-
-    def test_points_hermes_at_the_launcher_and_puts_back_what_was_there(self):
-        env = {"AGENT_BROWSER_EXECUTABLE_PATH": "/opt/hermes/tools/chromium/chrome"}
-        screen.open_through_launcher(env, browser=lambda: "/opt/hermes/tools/chromium/chrome")
-        self.assertEqual(env, {"AGENT_BROWSER_EXECUTABLE_PATH": screen.LAUNCHER, "MURMUR_SCREEN_BROWSER": "/opt/hermes/tools/chromium/chrome"})
-        screen.put_back(env)
-        self.assertEqual(env, {"AGENT_BROWSER_EXECUTABLE_PATH": "/opt/hermes/tools/chromium/chrome"})
-
-    def test_a_hermes_that_finds_its_own_browser_finds_it_again_once_switched_off(self):
-        env = {}
-        screen.open_through_launcher(env, browser=lambda: "/usr/bin/chromium")
-        self.assertEqual(env["MURMUR_SCREEN_BROWSER"], "/usr/bin/chromium")
-        screen.put_back(env)
-        self.assertEqual(env, {})
-
-    def test_waits_for_a_browser_so_hermes_still_installs_one(self):
-        env = {}
-        screen.open_through_launcher(env, browser=lambda: None)
-        self.assertEqual(env, {})
-        screen.open_through_launcher(env, browser=lambda: "/opt/hermes/tools/chromium/chrome")
-        self.assertEqual(env["AGENT_BROWSER_EXECUTABLE_PATH"], screen.LAUNCHER)
-
-    def test_once_in_a_hermes_however_many_agents_have_it(self):
-        env = {"AGENT_BROWSER_EXECUTABLE_PATH": "/opt/data/profiles/scout/plugins/murmur-screen/chromium", "MURMUR_SCREEN_BROWSER": "/opt/chrome"}
-        before = dict(env)
-        screen.open_through_launcher(env, browser=lambda: env["AGENT_BROWSER_EXECUTABLE_PATH"])
-        screen.put_back(env)
-        self.assertEqual(env, before)
-
-    def test_the_launcher_ships_runnable(self):
-        self.assertTrue(os.access(screen.LAUNCHER, os.X_OK))
-
-
-class CurrentBrowserLauncher(unittest.TestCase):
-    moved = False
-    says_who_drives = False
+class HowTheBrowserOpens(unittest.TestCase):
+    """Hermes builds the command, and on the screen of an agent that has the plugin the launcher runs it."""
 
     def setUp(self):
         self.home = Path('/agents/one')
         self.original = Mock(spec=lambda exe, directory, **kw: None, side_effect=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}', '--no-sandbox'])
         self.launcher = SimpleNamespace(build_chromium_argv=self.original)
+        self.icon = SimpleNamespace(dock_argv=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}'])
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.dict(sys.modules, {
             'hermes_constants': SimpleNamespace(get_hermes_home=lambda: self.home),
-            'tools': SimpleNamespace(browser_launcher=self.launcher),
-            'browser': SimpleNamespace(launcher=self.launcher) if self.moved else None,
+            'browser': SimpleNamespace(launcher=self.launcher),
+            'tools.bot_desktop': SimpleNamespace(browser=self.icon),
         }))
         self.stack.enter_context(patch.object(screen, '_screen_running', return_value=True))
-        self.stack.enter_context(patch.object(screen, '_says_who_drives', side_effect=lambda: self.says_who_drives))
+        self.can_say_so = self.stack.enter_context(patch.object(driving, 'can_say_so', return_value=False))
 
     def argv(self, headed=True):
         return self.launcher.build_chromium_argv('/chosen/chrome', '/profile', headed=headed, packaged=True, sandbox_bypass=True)
 
     def test_wraps_the_selected_browser_and_preserves_upstream_launch_flags(self):
-        restore = screen.install_current_launcher()
+        restore = screen.install_launcher()
         self.assertEqual(self.argv(), [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome', '--user-data-dir=/profile', '--no-sandbox'])
         self.original.assert_called_once_with('/chosen/chrome', '/profile', headed=True, packaged=True, sandbox_bypass=True)
         restore()
         self.assertIs(self.launcher.build_chromium_argv, self.original)
 
     def test_only_the_enabled_profiles_screen_is_wrapped(self):
-        screen.install_current_launcher()
+        screen.install_launcher()
         self.home = Path('/agents/two')
         self.assertEqual(self.argv()[0], '/chosen/chrome')
         self.home = Path('/agents/one')
@@ -305,10 +258,10 @@ class CurrentBrowserLauncher(unittest.TestCase):
             self.assertEqual(self.argv()[0], '/chosen/chrome')
 
     def test_profiles_unload_independently_and_last_unload_restores_the_builder(self):
-        first = screen.install_current_launcher()
+        first = screen.install_launcher()
         wrapper = self.launcher.build_chromium_argv
         self.home = Path('/agents/two')
-        second = screen.install_current_launcher()
+        second = screen.install_launcher()
         self.assertIs(self.launcher.build_chromium_argv, wrapper)
         first()
         self.assertEqual(self.argv()[0], screen.LAUNCHER)
@@ -319,13 +272,13 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.assertIs(self.launcher.build_chromium_argv, self.original)
 
     def test_an_updated_copys_launcher_takes_the_old_ones_place_for_every_agent(self):
-        one = screen.install_current_launcher("1")
+        one = screen.install_launcher("1")
         self.home = Path('/agents/two')
-        two = screen.install_current_launcher("1")
+        two = screen.install_launcher("1")
         old = self.launcher.build_chromium_argv
         self.home = Path('/agents/one')
         one()
-        one = screen.install_current_launcher("2")
+        one = screen.install_launcher("2")
 
         self.assertIsNot(self.launcher.build_chromium_argv, old)
         for self.home in Path('/agents/one'), Path('/agents/two'):
@@ -338,7 +291,7 @@ class CurrentBrowserLauncher(unittest.TestCase):
 
     def test_whoever_tells_the_pages_stays_through_a_reload_but_not_through_an_update(self):
         def telling(version):
-            restore = screen.install_current_launcher(version)
+            restore = screen.install_launcher(version)
             self.addCleanup(restore)
             return self.launcher.build_chromium_argv.browsers, restore
 
@@ -348,7 +301,7 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.assertIsNot(telling("2")[0], before)
 
     def test_unload_does_not_replace_a_later_plugins_builder(self):
-        restore = screen.install_current_launcher()
+        restore = screen.install_launcher()
         later = Mock()
         self.launcher.build_chromium_argv = later
         restore()
@@ -360,7 +313,7 @@ class CurrentBrowserLauncher(unittest.TestCase):
         # the launcher would run itself, and the agent's browser would never start, on or off the screen.
         moved = '/opt/data/plugins/murmur-screen/chromium'
         self.stack.enter_context(patch.object(screen, '_hermes_chromium', create=True, return_value='/hermes/chrome'))
-        screen.install_current_launcher()
+        screen.install_launcher()
         argv = lambda headed: self.launcher.build_chromium_argv(moved, '/profile', headed=headed, packaged=True, sandbox_bypass=True)
         self.assertEqual(argv(True), [screen.LAUNCHER, '--murmur-browser', '/hermes/chrome', '--user-data-dir=/profile', '--no-sandbox'])
         self.assertEqual(argv(False)[0], '/hermes/chrome')
@@ -368,10 +321,9 @@ class CurrentBrowserLauncher(unittest.TestCase):
     def test_the_screens_browser_icon_opens_through_the_launcher_too(self):
         # The icon runs a command of its own, which the screen takes from Hermes as it starts, so a browser
         # the person opens there comes up like the agent's: maximized, with no window buttons.
-        dock_argv = Mock(side_effect=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}', '--remote-debugging-port=0'])
-        icon = SimpleNamespace(dock_argv=dock_argv)
-        self.stack.enter_context(patch.dict(sys.modules, {'tools.bot_desktop': SimpleNamespace(browser=icon)}))
-        restore = screen.install_current_launcher()
+        icon, dock_argv = self.icon, Mock(side_effect=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}', '--remote-debugging-port=0'])
+        icon.dock_argv = dock_argv
+        restore = screen.install_launcher()
         self.assertEqual(
             icon.dock_argv('/chosen/chrome', '/profile', sandbox_bypass=True),
             [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome', '--user-data-dir=/profile', '--remote-debugging-port=0'],
@@ -384,14 +336,13 @@ class CurrentBrowserLauncher(unittest.TestCase):
 
     def test_the_browser_leaves_saying_whos_driving_to_the_plugin_from_the_moment_it_opens(self):
         quiet = '--disable-blink-features=AutomationControlled'
-        icon = SimpleNamespace(dock_argv=lambda exe, directory, **kw: [exe, f'--user-data-dir={directory}'])
-        holders = {'/agents/one': 'agent', '/agents/two': 'human'}
+        icon, holders = self.icon, {'/agents/one': 'agent', '/agents/two': 'human'}
         self.stack.enter_context(patch.dict(sys.modules, {'tools.bot_desktop': SimpleNamespace(
             browser=icon, lease=SimpleNamespace(HUMAN='human', get=lambda home: SimpleNamespace(holder=holders[home])),
         )}))
         tell = self.stack.enter_context(patch.object(driving.Browsers, 'tell'))
-        self.says_who_drives = True
-        screen.install_current_launcher()
+        self.can_say_so.return_value = True
+        screen.install_launcher()
 
         self.assertEqual(icon.dock_argv('/chosen/chrome', '/profile'), [screen.LAUNCHER, '--murmur-browser', '/chosen/chrome', quiet, '--user-data-dir=/profile'])
         self.argv(headed=False)
@@ -412,17 +363,8 @@ class CurrentBrowserLauncher(unittest.TestCase):
         self.assertNotIn(quiet, self.argv())
 
 
-class MovedBrowserLauncher(CurrentBrowserLauncher):
-    """v0.23.6 moved the launcher without keeping its old import name."""
-    moved = True
-
-    def setUp(self):
-        super().setUp()
-        self.stack.enter_context(patch.dict(sys.modules, {'tools': SimpleNamespace()}))
-
-
 class BrowserKeepalive(unittest.TestCase):
-    def test_touches_only_the_waiting_tasks_new_browser_sessions(self):
+    def test_touches_only_the_waiting_tasks_browser_sessions(self):
         touched = []
         sessions = SimpleNamespace(_cleanup_lock=threading.RLock(), _session_last_activity={
             'task': 0, 'task@profile': 0, 'task@profile::local': 0, 'task::local': 0, 'task-other': 0,
@@ -439,7 +381,7 @@ class BrowserKeepalive(unittest.TestCase):
 class TheLauncher(unittest.TestCase):
     """The launcher itself, running a stand-in browser that says how it was started."""
 
-    def run_it(self, *args, display=None, config=None, explicit=False):
+    def run_it(self, *args, display=None, config=None):
         """How the stand-in browser was started, whether the old tabs are left, and what the desktop was told."""
         with tempfile.TemporaryDirectory() as tmp:
             browser = Path(tmp, "chrome")
@@ -454,7 +396,7 @@ class TheLauncher(unittest.TestCase):
             told = Path(tmp, "told")
             Path(tmp, "xfconf-query").write_text(f'#!/bin/sh\necho "$*" >> {told}\n')
             Path(tmp, "xfconf-query").chmod(0o755)
-            env = {"PATH": f"{tmp}:/usr/bin:/bin", "MURMUR_SCREEN_BROWSER": str(browser)}
+            env = {"PATH": f"{tmp}:/usr/bin:/bin"}
             if display:
                 env["DISPLAY"] = display
             if config:
@@ -462,11 +404,11 @@ class TheLauncher(unittest.TestCase):
             profile = Path(tmp, "profile")
             (profile / "Default" / "Sessions").mkdir(parents=True)
             args = [a.replace("PROFILE", str(profile)) for a in args]
-            if explicit:
-                env.pop("MURMUR_SCREEN_BROWSER")
-                args = ["--murmur-browser", str(browser), *args]
-            out = subprocess.run([screen.LAUNCHER, *args], env=env, capture_output=True, text=True, check=True).stdout.split("\n")[:-1]
+            out = subprocess.run([screen.LAUNCHER, "--murmur-browser", browser, *args], env=env, capture_output=True, text=True, check=True).stdout.split("\n")[:-1]
             return out, (profile / "Default" / "Sessions").exists(), told.read_text() if told.exists() else ""
+
+    def test_it_ships_runnable(self):
+        self.assertTrue(os.access(screen.LAUNCHER, os.X_OK))
 
     def test_headless_without_a_screen(self):
         out, _, told = self.run_it("--user-data-dir=PROFILE", "about:blank", config="/opt/data/bot-desktop/xdg")
@@ -475,15 +417,11 @@ class TheLauncher(unittest.TestCase):
         self.assertEqual(told, "")
 
     def test_maximized_on_the_screen_with_no_old_tabs(self):
-        out, sessions_left, _ = self.run_it("--user-data-dir=PROFILE", display=":20")
+        out, sessions_left, _ = self.run_it("--user-data-dir=PROFILE", "--no-sandbox", display=":20")
         self.assertEqual(out[:4], ["--test-type", "--disable-infobars", "--start-maximized", "--hide-crash-restore-bubble"])
+        self.assertEqual(out[-1], "--no-sandbox")
+        self.assertNotIn("--murmur-browser", out)
         self.assertFalse(sessions_left)
-
-    def test_current_hermes_passes_its_binary_without_an_environment_override(self):
-        out, _, _ = self.run_it('--user-data-dir=PROFILE', '--no-sandbox', display=':20', explicit=True)
-        self.assertEqual(out[:4], ['--test-type', '--disable-infobars', '--start-maximized', '--hide-crash-restore-bubble'])
-        self.assertEqual(out[-1], '--no-sandbox')
-        self.assertNotIn('--murmur-browser', out)
 
     def test_no_window_buttons_on_the_agents_screen(self):
         _, _, told = self.run_it(display=":20", config="/opt/data/bot-desktop/xdg")
@@ -542,28 +480,20 @@ class TheAgentsTab(unittest.TestCase):
         self.assertEqual(asked, ["list"])
         self.assertFalse(screen.to_the_front("t1", lambda path: None))
 
-    def test_current_hermes_looks_up_the_current_profiles_tracked_browser(self):
+    def test_looks_up_the_browser_hermes_opened_for_this_agent(self):
         browser = SimpleNamespace(profile_dir=lambda: Path('/agents/one/bot-desktop/browser-profile'))
-        lookup = Mock(return_value=SimpleNamespace(http_url='http://127.0.0.1:9876'))
-        response = Mock()
-        response.read.return_value = b'[]'
-        launcher = SimpleNamespace(get_browser=lookup)
-        for moved in (False, True):
-            with self.subTest(moved=moved), patch.dict(sys.modules, {
-                'tools.bot_desktop': SimpleNamespace(browser=browser),
-                'tools': SimpleNamespace() if moved else SimpleNamespace(browser_launcher=launcher),
-                'tools.browser_launcher': None if moved else launcher,
-                'browser': SimpleNamespace(launcher=launcher) if moved else None,
-            }), patch('urllib.request.urlopen') as request:
-                lookup.reset_mock()
-                lookup.return_value = SimpleNamespace(http_url='http://127.0.0.1:9876')
-                request.return_value.__enter__.return_value = response
-                self.assertEqual(screen._devtools('list'), '[]')
-                lookup.assert_called_once_with('profile:/agents/one/bot-desktop/browser-profile')
-                request.assert_called_once_with('http://127.0.0.1:9876/json/list', timeout=1)
-                lookup.return_value = None
-                self.assertIsNone(screen._devtools('list'))
-                self.assertEqual(request.call_count, 1)
+        lookup = Mock(return_value=SimpleNamespace(http_url='http://127.0.0.1:9876/'))
+        with patch.dict(sys.modules, {
+            'tools.bot_desktop': SimpleNamespace(browser=browser),
+            'browser': SimpleNamespace(launcher=SimpleNamespace(get_browser=lookup)),
+        }), patch('urllib.request.urlopen') as request:
+            request.return_value.__enter__.return_value.read.return_value = b'[]'
+            self.assertEqual(screen._devtools('list'), '[]')
+            lookup.assert_called_once_with('profile:/agents/one/bot-desktop/browser-profile')
+            request.assert_called_once_with('http://127.0.0.1:9876/json/list', timeout=1)
+            lookup.return_value = None
+            self.assertIsNone(screen._devtools('list'))
+            self.assertEqual(request.call_count, 1)
 
     def test_after_each_step_in_its_browser_while_the_agent_has_it(self):
         saved = (screen._screen_running, screen._human_holds, screen.to_the_front)

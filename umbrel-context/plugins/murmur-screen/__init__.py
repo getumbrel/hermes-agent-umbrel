@@ -38,7 +38,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, MutableMapping, Optional
+from typing import Any, Callable, Optional
 
 from . import driving
 
@@ -141,18 +141,10 @@ def _browser_on_screen() -> bool:
     """The agent's browser opens on its screen: headed (browser.headed, or AGENT_BROWSER_HEADED), on a
     host with the screen's packages. The screen itself starts with the browser (bot_desktop.auto_start)."""
     try:
-        from hermes_cli.config import read_raw_config
         from tools.bot_desktop import runtime
+        from tools.browser_session_cloud import is_headed_mode
 
-        try:
-            from tools.browser_session_cloud import is_headed_mode
-        except ImportError:
-            headed = (read_raw_config().get("browser") or {}).get("headed")
-            on = str(headed).strip().lower() in ("true", "1", "yes") if headed is not None else False
-            on = on or os.environ.get("AGENT_BROWSER_HEADED", "").strip().lower() in ("true", "1", "yes")
-        else:
-            on = is_headed_mode()
-        return on and runtime.is_supported_host() and not runtime.missing_binaries()
+        return is_headed_mode() and runtime.is_supported_host() and not runtime.missing_binaries()
     except Exception:
         log.debug("murmur-screen: couldn't tell whether the browser is on the screen", exc_info=True)
         return False
@@ -164,18 +156,18 @@ def _shows_the_screen(source: str) -> bool:
     return not source or source in SHOWN_IN
 
 
-_surface = None  # The plugin context's ``session_surface`` (Hermes 0.23.6+), once registered.
+_surface: Callable[[], str] = lambda: ""  # The plugin context's ``session_surface``, once registered.
 
 
 def _chat_shows_the_screen() -> bool:
     """This turn is a chat in an app that can show the screen. Unknown counts as yes: the screen check still applies.
 
     Hermes says where a chat is from as its surface (``desktop`` for Murmur's chats, ``telegram``…).
-    Where it has none (before 1.0, and a 1.0 Hermes that keeps its chats in the dashboard), the turn's
-    session source says it; a 1.0 gateway sets no source, and its platform there is ``local`` for every app.
+    Where it has none (a Hermes that keeps its chats in the dashboard), the turn's session source says it;
+    a gateway sets no source, and its platform there is ``local`` for every app.
     """
     try:
-        surface = _surface() if _surface is not None else ""
+        surface = _surface()
         if surface:
             return _shows_the_screen(surface)
         from gateway.session_context import get_session_env
@@ -222,16 +214,12 @@ def _keeper(task_id: Optional[str]) -> Callable[[], None]:
         except Exception:
             pass
         try:
-            try:
-                from tools import browser_session as bt
-                from tools.browser_session_lifecycle import update_session_activity
-            except ImportError:  # Hermes before v0.23, including separately installed plugins
-                from tools import browser_tool as bt
-                from tools.browser_tool_lifecycle import _update_session_activity as update_session_activity
+            from tools import browser_session
+            from tools.browser_session_lifecycle import update_session_activity
 
             # The task's own sessions: plain, a served profile's (task@tag) and the local sidecar (::local).
-            with bt._cleanup_lock:
-                keys = [k for k in bt._session_last_activity if task_id and (k == task_id or k.startswith((f"{task_id}@", f"{task_id}::")))]
+            with browser_session._cleanup_lock:
+                keys = [k for k in browser_session._session_last_activity if task_id and (k == task_id or k.startswith((f"{task_id}@", f"{task_id}::")))]
             for key in keys:
                 update_session_activity(key)
         except Exception:
@@ -298,34 +286,17 @@ def ask_for_a_hand(args: dict[str, Any], task_id: Optional[str] = None, **kwargs
 MARK = "\U0001F434 "
 
 
-def _browser_launcher():
-    # v0.23.6 moved the launcher without retaining tools.browser_launcher as an alias.
-    try:
-        from browser import launcher
-    except ImportError:
-        from tools import browser_launcher as launcher
-    return launcher
-
-
 def _devtools(path: str) -> Optional[str]:
     """GET /json/<path> from the agent's browser on the screen, or None while it has none."""
     from urllib.request import urlopen
 
+    from browser import launcher
     from tools.bot_desktop import browser
 
-    profile = str(browser.profile_dir())
-    legacy_port = getattr(browser, "running_instance_cdp_port", None)
-    if legacy_port is not None:
-        port = legacy_port(profile)
-        if not port:
-            return None
-        endpoint = f"http://127.0.0.1:{port}"
-    else:
-        launched = _browser_launcher().get_browser(f"profile:{profile}")
-        if launched is None:
-            return None
-        endpoint = launched.http_url.rstrip("/")
-    with urlopen(f"{endpoint}/json/{path}", timeout=1) as response:
+    launched = launcher.get_browser(f"profile:{browser.profile_dir()}")
+    if launched is None:
+        return None
+    with urlopen(f"{launched.http_url.rstrip('/')}/json/{path}", timeout=1) as response:
         return response.read().decode("utf-8", "replace")
 
 
@@ -365,25 +336,16 @@ def after_a_step(tool_name: str = "", task_id: Optional[str] = None, **_: Any) -
 
 # ── Who's driving ───────────────────────────────────────────────────────────────────────────────
 # driving.py has the why and the how. A browser that's opened on the screen is told from the start (see
-# install_current_launcher), and as each step begins, so is one the agent didn't open (the person did, from
+# install_launcher), and as each step begins, so is one the agent didn't open (the person did, from
 # the screen's Browser icon) or was just handed back.
 
 
-def _says_who_drives() -> bool:
-    """This Hermes has what that takes. One before 1.0 doesn't tell a plugin that a step begins, so there
-    the browser is left as it was, saying it's automated all the time."""
-    try:
-        from hermes_cli.plugins import VALID_HOOKS
-    except ImportError:
-        return False
-    return "on_tool_start" in VALID_HOOKS and driving.can_say_so()
-
-
 def _tell_pages(user_data_dir: str, *, opening: bool = False) -> Optional[threading.Event]:
+    from browser import launcher
     from hermes_constants import get_hermes_home
     from tools.bot_desktop import lease
 
-    browsers = _browser_launcher().build_chromium_argv.browsers  # What our wrapper there has.
+    browsers = launcher.build_chromium_argv.browsers  # What our wrapper there has.
     home = str(get_hermes_home())  # Whose screen it is, for a thread that has no agent of its own.
     return browsers.tell(user_data_dir, lambda: lease.get(home).holder != lease.HUMAN, opening=opening)
 
@@ -405,7 +367,7 @@ def before_a_step(tool_name: str = "", **_: Any) -> None:
 def _opens_quiet(argv: list[str], user_data_dir: str) -> list[str]:
     """The browser about to open on the screen, not saying it's automated by itself: that's said here."""
     try:
-        if _says_who_drives():
+        if driving.can_say_so():
             _tell_pages(user_data_dir, opening=True)
             return driving.opens_quiet(argv)
     except Exception:
@@ -432,37 +394,26 @@ def _uncached(check: Callable[[], bool]) -> Callable[[], bool]:
 
 
 # ── How the browser opens ───────────────────────────────────────────────────────────────────────
-# Before v0.23, Hermes starts the agent's browser from AGENT_BROWSER_EXECUTABLE_PATH. The legacy
-# integration points that at our launcher, which runs the browser it pointed at before: maximized
-# on the screen, headless as always off it. Only once there's a browser to run, since pointing the
-# setting anywhere earlier stops Hermes installing one, so it tries again as each chat starts (a
-# Hermes that installs Chromium on first use gets it from the next chat). Switched off, it's put back.
 
 LAUNCHER = str(Path(__file__).resolve().with_name("chromium"))
-BROWSER_PATH = "AGENT_BROWSER_EXECUTABLE_PATH"
-RUNS = "MURMUR_SCREEN_BROWSER"  # what the launcher runs
-_before: dict[str, Optional[str]] = {}
 
 
-def install_current_launcher(version: str = "") -> Optional[Callable[[], None]]:
-    """v0.23 removed AGENT_BROWSER_EXECUTABLE_PATH. Wrap its argv builder in memory instead:
-    keep Hermes's binary selection, sandbox flags and process tracking, and pass that selected binary
-    to our shell launcher. No user config is written. A shared gateway can load one plugin instance
-    per profile; only enabled profiles' screen launches are wrapped, and the last unload restores it.
+def install_launcher(version: str = "") -> Optional[Callable[[], None]]:
+    """Wraps Hermes's argv builder in memory: it keeps Hermes's binary selection, sandbox flags and
+    process tracking, and passes that selected binary to our shell launcher. No user config is written.
+    A shared gateway can load one plugin instance per profile; only enabled profiles' screen launches
+    are wrapped, and the last unload restores it.
     A copy of another `version` puts its wrapper in the place of the one there, for all of them, so an
     update counts from the next launch on, not from the next time Hermes starts.
     The screen's Browser icon runs a command of its own (tools.bot_desktop.browser.dock_argv), which
     the screen takes from Hermes as it starts, so that one goes through the launcher too.
     """
     try:
+        from browser import launcher as browser_launcher
         from hermes_constants import get_hermes_home
-        browser_launcher = _browser_launcher()
-    except ImportError:
-        return None
-    try:
         from tools.bot_desktop import browser as screen_browser
     except ImportError:
-        screen_browser = None
+        return None
     # Different profile managers can discover concurrently. Share the install/unload lock too,
     # so neither can replace the other's first wrapper and lose its registered profile.
     lock = browser_launcher.__dict__.setdefault("_murmur_screen_lock", threading.RLock())
@@ -503,7 +454,7 @@ def install_current_launcher(version: str = "") -> Optional[Callable[[], None]]:
                 if not launcher:
                     return argv
                 # The person opens this one, so nothing is said in it until the agent's next step.
-                return [launcher, "--murmur-browser", *(driving.opens_quiet(argv) if _says_who_drives() else argv)]
+                return [launcher, "--murmur-browser", *(driving.opens_quiet(argv) if driving.can_say_so() else argv)]
 
             def unwrap():
                 if browser_launcher.build_chromium_argv is build:
@@ -550,37 +501,6 @@ def _not_the_launcher(executable: str) -> str:
     return executable
 
 
-def _full_browser() -> Optional[str]:
-    """The Chromium Hermes opens on the screen (never its windowless headless shell), or None yet."""
-    try:
-        from tools.bot_desktop.browser import executable
-
-        return executable()
-    except Exception:
-        return None
-
-
-def open_through_launcher(environ: MutableMapping[str, str] = os.environ, browser: Callable[[], Optional[str]] = _full_browser) -> None:
-    # Already, by this plugin or by another agent's copy of it in the same Hermes.
-    if environ.get(RUNS) or not os.access(LAUNCHER, os.X_OK):
-        return
-    real = browser()
-    if real:
-        _before["path"] = environ.get(BROWSER_PATH)
-        environ[RUNS], environ[BROWSER_PATH] = real, LAUNCHER
-
-
-def put_back(environ: MutableMapping[str, str] = os.environ) -> None:
-    if environ.get(BROWSER_PATH) != LAUNCHER:
-        return
-    before = _before.pop("path", None)
-    if before is None:
-        environ.pop(BROWSER_PATH, None)
-    else:
-        environ[BROWSER_PATH] = before
-    environ.pop(RUNS, None)
-
-
 def _as_long_as_they_take() -> None:
     """Hermes gives up on a step after seven minutes, unless its tool says how long one may last. A plugin
     can't say so as it registers a tool, only on what Hermes keeps about it. The wait ends by itself."""
@@ -594,18 +514,14 @@ def _as_long_as_they_take() -> None:
 
 def register(ctx) -> None:
     global _surface
-    _surface = getattr(ctx, "session_surface", None)
+    _surface = ctx.session_surface
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=ask_for_a_hand, check_fn=_uncached(_browser_on_screen), emoji="🙋")
     _as_long_as_they_take()
     ctx.register_system_prompt_section("murmur-screen", when_to_ask)
-    restore = install_current_launcher(ctx.manifest.version)
+    restore = install_launcher(ctx.manifest.version)
     if restore is not None:
         ctx.on_unload(restore)
-        if _says_who_drives():
+        if driving.can_say_so():
             ctx.register_hook("on_tool_start", before_a_step)
-    else:
-        open_through_launcher()
-        ctx.register_hook("on_session_start", lambda **_: open_through_launcher())
     ctx.register_hook("post_tool_call", after_a_step)
     ctx.register_middleware("llm_request", unbind)
-    ctx.on_unload(put_back)

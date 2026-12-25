@@ -1,7 +1,6 @@
 #!/bin/sh
 # The agent's browser, as murmur-screen opens it: the plugin points Hermes's
-# argv builder here with --murmur-browser and its selected binary. Before
-# Hermes v0.23 it uses AGENT_BROWSER_EXECUTABLE_PATH and MURMUR_SCREEN_BROWSER.
+# argv builder here, with --murmur-browser and the binary Hermes selected.
 #
 # With a screen (DISPLAY is set) it opens there maximized, for the person to
 # watch and take over; the window follows the screen when a phone reshapes it.
@@ -22,10 +21,8 @@
 #
 # --test-type and --disable-infobars hide Chrome for Testing's "only for
 # automated testing" bar.
-if [ "${1:-}" = --murmur-browser ]; then
-  MURMUR_SCREEN_BROWSER=$2
-  shift 2
-fi
+browser=$2
+shift 2
 if [ -n "${DISPLAY:-}" ]; then
   named() {
     wm=$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | sed -n 's/.*window id # //p')
@@ -46,4 +43,4 @@ if [ -n "${DISPLAY:-}" ]; then
 else
   set -- --headless=new "$@"
 fi
-exec "$MURMUR_SCREEN_BROWSER" --test-type --disable-infobars "$@"
+exec "$browser" --test-type --disable-infobars "$@"
