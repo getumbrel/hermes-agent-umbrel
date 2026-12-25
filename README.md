@@ -183,6 +183,12 @@ A message a summary already saved bare before this stays bare; Murmur still tell
 
 It's carried until upstream Hermes keeps a wake's mark through a summary: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_folded_wakes.py`, and Murmur's contract suite checks it end to end (`test/contract/chat.contract.ts`, "is back once Hermes has summarized the chat it came back in" and "…folded its summary…").
 
+## A file shared in a group
+
+Since Hermes 1.1 an agent reads a file sent to it under a short name made of three words (`files/point-hope-open.txt`). In a chat, what Hermes says about the file still gives its own name. In a group it says only where the file is, so an agent asked to compare two budgets couldn't tell which was which. `patch-umbrel-group-file-names.py` puts the file's own name after the path.
+
+It's carried until upstream names it: check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_group_file_names.py`, and Murmur's contract suite checks it end to end (`test/contract/groups.contract.ts`, "takes a photo and a file with a message").
+
 ## License
 
 MIT
