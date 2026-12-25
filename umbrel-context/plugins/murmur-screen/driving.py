@@ -11,6 +11,12 @@ script. Chromium keeps saying it for the length of the DevTools connection that 
 person takes over the connection closes, and nothing on a page is reloaded or lost. Only Google's
 sign-in starts over then: it goes by what it heard as it loaded, and that was while the agent had it.
 When they hand the browser back it's said again.
+
+For as long, every page also takes itself to be the one in front. Behind another tab a page throws away what's
+typed and clicked in it, without an error, and that's where Browser Use opens the agent's (it's made for a
+person's own browser, where it mustn't take the focus): a form filled in as its page opened stayed empty. And a
+tab that opens comes to the front at once, so the person watching sees the page from its start, and has the
+keyboard in it: what they type once they take over goes into the page, not into the address bar.
 """
 
 from __future__ import annotations
@@ -161,11 +167,12 @@ class _Telling(threading.Thread):
             browser.send(json.dumps({**message, "sessionId": page} if page else message))
             return message["id"]
 
-        def follow(page: Optional[str]) -> None:
+        def follow(page: Optional[str]) -> int:
             """What opens in the browser, or in a page. While we're telling, it waits for a word before it starts."""
             what = IN_A_PAGE if page else IN_THE_BROWSER
             asked = ask("Target.setAutoAttach", page, autoAttach=True, waitForDebuggerOnStart=telling, flatten=True, filter=what)
             unanswered.add(asked)
+            return asked
 
         def listen() -> bool:
             """To the browser, for a moment: whether it said anything. A page that's there or has just opened is told."""
@@ -179,6 +186,11 @@ class _Telling(threading.Thread):
                 opened, kind = about["sessionId"], about["targetInfo"]["type"]
                 if telling and kind in PAGES:
                     unanswered.add(ask("Emulation.setAutomationOverride", opened, enabled=True))
+                    if kind == "page":
+                        unanswered.add(ask("Emulation.setFocusEmulationEnabled", opened, enabled=True))
+                        if there not in unanswered:  # Chromium has told of all that were open, so it's a new one.
+                            # With the keyboard in it: Target.activateTarget puts that in a blank tab's address bar.
+                            ask("Page.bringToFront", opened)
                     follow(opened)
                     followed[opened] = kind
                 # Whether or not Chromium says it's waiting: it loses track of that. Nor do we wait for the
@@ -188,7 +200,7 @@ class _Telling(threading.Thread):
                 followed.pop(about["sessionId"], None)
             return True
 
-        follow(None)
+        there = follow(None)
         enough = time.monotonic() + ANSWERS_WITHIN_S
         try:
             while self.agent_has_it():

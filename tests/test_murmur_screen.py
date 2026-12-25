@@ -104,7 +104,7 @@ class Asking(unittest.TestCase):
         self.saved = (screen._chat_shows_the_screen, screen._screen_running, screen.wait_for_hand_back, screen.to_the_front)
         self.shown = []
         screen.wait_for_hand_back = lambda **kw: {"handed_back": True, "seconds": 1, "note": screen.TOOK_OVER}
-        screen.to_the_front = lambda: self.shown.append(True)
+        screen.to_the_front = self.shown.append
 
     def tearDown(self):
         screen._chat_shows_the_screen, screen._screen_running, screen.wait_for_hand_back, screen.to_the_front = self.saved
@@ -136,7 +136,15 @@ class Asking(unittest.TestCase):
         screen._chat_shows_the_screen = lambda: True
         screen._screen_running = lambda: True
         self.ask(reason="Sign in")
-        self.assertEqual(self.shown, [True])
+        self.assertEqual(self.shown, ["t1"])
+
+    def test_hermes_lets_it_wait_for_as_long_as_they_take(self):
+        tool = SimpleNamespace(deadline_floor=None)
+        hermes = SimpleNamespace(registry=SimpleNamespace(get_entry={screen.TOOL: tool}.get))
+        with patch.dict(sys.modules, {"tools.registry": hermes}), patch.object(screen, "_surface"), \
+                patch.object(screen, "install_current_launcher", return_value=lambda: None):
+            screen.register(Mock())
+        self.assertGreater(tool.deadline_floor({}), 10 * screen.WAIT_S)
 
 
 class WhereTheChatIs(unittest.TestCase):
@@ -488,12 +496,13 @@ class TheLauncher(unittest.TestCase):
 
 
 class TheAgentsTab(unittest.TestCase):
-    """Browser Use opens the agent's tabs behind the one showing; on the screen, the agent's comes first."""
+    """Browser Use opens the agent's tabs behind the one showing; on the screen, the one it's in comes first."""
 
     TABS = [
         {"id": "A", "type": "page", "title": "New Tab"},
         {"id": "B", "type": "iframe", "title": "\U0001F434 a frame"},
         {"id": "C", "type": "page", "title": "\U0001F434 Hearth & Bean · Checkout"},
+        {"id": "D", "type": "page", "title": "(1) Inbox"},  # It gave itself a new title, so the mark is gone.
     ]
 
     def devtools(self, tabs):
@@ -505,16 +514,33 @@ class TheAgentsTab(unittest.TestCase):
 
         return get, asked
 
-    def test_shows_the_tab_browser_use_marked_as_the_agents(self):
-        get, asked = self.devtools(self.TABS)
-        self.assertTrue(screen.to_the_front(get))
-        self.assertEqual(asked, ["list", "activate/C"])
+    @staticmethod
+    def hermes(**tabs):
+        """A Hermes that noted which tab each chat's agent was in after its last step."""
+        notes = {task: SimpleNamespace(_driven_target_id=tab) for task, tab in tabs.items()}
+        supervisor = SimpleNamespace(SUPERVISOR_REGISTRY=notes)
+        return patch.dict(sys.modules, {"browser": SimpleNamespace(supervisor=supervisor), "browser.supervisor": supervisor})
+
+    def test_shows_the_one_hermes_saw_it_in_whatever_its_title(self):
+        with self.hermes(t1="D", t2="C", default="A"):
+            for task, tab in {"t1": "D", "t2": "C", None: "A"}.items():
+                get, asked = self.devtools(self.TABS)
+                self.assertTrue(screen.to_the_front(task, get))
+                self.assertEqual(asked, ["list", f"activate/{tab}"])
+
+    def test_goes_by_browser_uses_mark_where_hermes_cant_say(self):
+        """An older Hermes, a chat it has no note of, no tab in the note, or one that's been closed since."""
+        for hermes in (patch.dict(sys.modules, {"browser.supervisor": None}), self.hermes(), self.hermes(t1=None), self.hermes(t1="gone")):
+            get, asked = self.devtools(self.TABS)
+            with hermes:
+                self.assertTrue(screen.to_the_front("t1", get))
+            self.assertEqual(asked, ["list", "activate/C"])
 
     def test_leaves_the_browser_alone_without_one(self):
         get, asked = self.devtools(self.TABS[:2])
-        self.assertFalse(screen.to_the_front(get))
+        self.assertFalse(screen.to_the_front("t1", get))
         self.assertEqual(asked, ["list"])
-        self.assertFalse(screen.to_the_front(lambda path: None))
+        self.assertFalse(screen.to_the_front("t1", lambda path: None))
 
     def test_current_hermes_looks_up_the_current_profiles_tracked_browser(self):
         browser = SimpleNamespace(profile_dir=lambda: Path('/agents/one/bot-desktop/browser-profile'))
@@ -543,17 +569,17 @@ class TheAgentsTab(unittest.TestCase):
         saved = (screen._screen_running, screen._human_holds, screen.to_the_front)
         shown = []
         try:
-            screen.to_the_front = lambda: shown.append(True)
+            screen.to_the_front = shown.append
             screen._screen_running, screen._human_holds = (lambda: True), (lambda: False)
-            screen.after_a_step(tool_name="browser_exec", result="{}")
-            screen.after_a_step(tool_name="web_search")
+            screen.after_a_step(tool_name="browser_exec", result="{}", task_id="t1")
+            screen.after_a_step(tool_name="web_search", task_id="t1")
             screen._human_holds = lambda: True
-            screen.after_a_step(tool_name="browser_navigate")
+            screen.after_a_step(tool_name="browser_navigate", task_id="t1")
             screen._human_holds, screen._screen_running = (lambda: False), (lambda: False)
-            screen.after_a_step(tool_name="browser_navigate")
+            screen.after_a_step(tool_name="browser_navigate", task_id="t1")
         finally:
             screen._screen_running, screen._human_holds, screen.to_the_front = saved
-        self.assertEqual(shown, [True])
+        self.assertEqual(shown, ["t1"])
 
 
 class Chromium:
@@ -645,20 +671,25 @@ class WhosDriving(unittest.TestCase):
     def go_on(target):
         return target, "Runtime.runIfWaitingForDebugger", {}
 
-    def told(self, target):
-        return [(target, "Emulation.setAutomationOverride", {"enabled": True}), self.follow(target), self.go_on(target)]
+    def told(self, target, *, new=False):
+        in_front = [(target, "Emulation.setFocusEmulationEnabled", {"enabled": True})] if Chromium.KINDS[target] == "page" else []
+        if new:
+            in_front.append((target, "Page.bringToFront", {}))
+        return [(target, "Emulation.setAutomationOverride", {"enabled": True}), *in_front, self.follow(target), self.go_on(target)]
 
     @staticmethod
     def starts_over(target):
         return [(target, "Emulation.setAutomationOverride", {"enabled": False}), (target, "Runtime.evaluate", {"expression": driving.STARTS_OVER})]
 
     def test_every_page_and_frame_hears_it_and_a_new_one_before_it_starts(self):
+        """Every page takes itself to be the one in front as well, so nothing the agent types there is thrown away,
+        and a new one comes to the front."""
         chromium = self.chromium()
         self.assertTrue(self.tell().wait(3))
         there = [self.follow(None), *self.told("page"), *self.told("frame"), self.go_on("worker")]
         self.assertTrue(eventually(lambda: chromium.asked == [there]))
         chromium.opens("popup")
-        self.assertTrue(eventually(lambda: chromium.asked == [there + self.told("popup")]))
+        self.assertTrue(eventually(lambda: chromium.asked == [there + self.told("popup", new=True)]))
 
     def test_a_pages_worker_has_nothing_to_hear_and_goes_on(self):
         """Chromium holds it at its start, as it does the page's frames."""
@@ -725,7 +756,7 @@ class WhosDriving(unittest.TestCase):
         self.agent_has_it = True
         self.assertTrue(self.tell().wait(3))
         self.assertEqual(len(chromium.asked), 2)
-        self.assertTrue(eventually(lambda: chromium.asked[1] == chromium.asked[0][:8]))
+        self.assertTrue(eventually(lambda: chromium.asked[1] == chromium.asked[0][:9]))
 
     def test_a_browser_on_its_way_up_is_told_as_it_opens(self):
         self.assertIsNone(self.tell())  # There's none.

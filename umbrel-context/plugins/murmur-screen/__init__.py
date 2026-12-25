@@ -25,9 +25,9 @@ code, so they stay.
 
 It also opens the agent's browser the way the person watches it, maximized on the screen without
 Chrome for Testing's bar (its launcher, `chromium`), so that's the same on any Hermes, and keeps the
-agent's own tab in front there. And the pages in it are told that a program is driving only while one
-is (driving.py), so a site that turns programs away, like Google's sign-in, takes the person who has
-taken over.
+tab the agent is working in in front there. And the pages in it are told that a program is driving only
+while one is (driving.py), so a site that turns programs away, like Google's sign-in, takes the person
+who has taken over.
 """
 
 from __future__ import annotations
@@ -283,15 +283,17 @@ def ask_for_a_hand(args: dict[str, Any], task_id: Optional[str] = None, **kwargs
             return _result({"error": NO_SCREEN})
     except Exception:
         return _result({"error": NO_SCREEN})
-    to_the_front()
+    to_the_front(task_id)
     return _result(wait_for_hand_back(human_holds=_human_holds, keep=_keeper(task_id), interrupted=_interrupted))
 
 
 # ── The agent's tab, in front ───────────────────────────────────────────────────────────────────
 # Browser Use opens the agent's tabs behind the one showing (it's made for a person's own browser,
-# where it mustn't take the focus) and marks the agent's with 🐴. On the screen the person is there to
-# watch the agent, so after each step in its browser the agent's tab comes to the front, and before it
-# asks for a hand, so the person takes over the page it means. Through Chrome's DevTools endpoint.
+# where it mustn't take the focus). On the screen the person is there to watch the agent, so a tab comes to
+# the front as it opens (driving.py), and after each step in its browser the tab the agent is in does, and
+# before it asks for a hand, so the person takes over the page it means. Which one that is, Hermes notes after
+# each step, for its vault. Where it couldn't, it's the newest one that Browser Use marked with 🐴 as the
+# agent's, though a page that changes its title loses that. Through Chrome's DevTools endpoint.
 
 MARK = "\U0001F434 "
 
@@ -327,11 +329,23 @@ def _devtools(path: str) -> Optional[str]:
         return response.read().decode("utf-8", "replace")
 
 
-def to_the_front(devtools: Callable[[str], Optional[str]] = _devtools) -> bool:
-    """Shows the agent's own tab in its browser; False when there's none to show."""
+def _tab_its_in(task_id: Optional[str]) -> Optional[str]:
+    """The tab this chat's agent was in after its last step, as Hermes noted it, or None."""
+    from browser.supervisor import SUPERVISOR_REGISTRY
+
+    return getattr(SUPERVISOR_REGISTRY.get(task_id or "default"), "_driven_target_id", None)
+
+
+def to_the_front(task_id: Optional[str] = None, devtools: Callable[[str], Optional[str]] = _devtools) -> bool:
+    """Shows the tab this chat's agent is working in; False when there's none to show."""
     try:
-        tabs = json.loads(devtools("list") or "[]")
-        mine = next((t for t in tabs if t.get("type") == "page" and str(t.get("title") or "").startswith(MARK)), None)
+        tabs = [t for t in json.loads(devtools("list") or "[]") if t.get("type") == "page"]
+        try:
+            its_in = _tab_its_in(task_id)
+        except Exception:
+            its_in = None
+        marked = (t for t in tabs if str(t.get("title") or "").startswith(MARK))
+        mine = next((t for t in tabs if t["id"] == its_in), None) or next(marked, None)
         if mine:
             devtools(f"activate/{mine['id']}")
         return bool(mine)
@@ -340,11 +354,11 @@ def to_the_front(devtools: Callable[[str], Optional[str]] = _devtools) -> bool:
         return False
 
 
-def after_a_step(tool_name: str = "", **_: Any) -> None:
-    """After a step in its browser, while the agent has it on the screen: its tab in front."""
+def after_a_step(tool_name: str = "", task_id: Optional[str] = None, **_: Any) -> None:
+    """After a step in its browser, while the agent has it on the screen: the tab it's in, in front."""
     try:
         if tool_name.startswith("browser_") and _screen_running() and not _human_holds():
-            to_the_front()
+            to_the_front(task_id)
     except Exception:
         log.debug("murmur-screen: couldn't tell whether to show the agent's tab", exc_info=True)
 
@@ -567,10 +581,22 @@ def put_back(environ: MutableMapping[str, str] = os.environ) -> None:
     environ.pop(RUNS, None)
 
 
+def _as_long_as_they_take() -> None:
+    """Hermes gives up on a step after seven minutes, unless its tool says how long one may last. A plugin
+    can't say so as it registers a tool, only on what Hermes keeps about it. The wait ends by itself."""
+    try:
+        from tools.registry import registry
+
+        registry.get_entry(TOOL).deadline_floor = lambda args: 24 * 60 * 60
+    except Exception:
+        log.debug("murmur-screen: couldn't tell Hermes how long the person may take", exc_info=True)
+
+
 def register(ctx) -> None:
     global _surface
     _surface = getattr(ctx, "session_surface", None)
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=ask_for_a_hand, check_fn=_uncached(_browser_on_screen), emoji="🙋")
+    _as_long_as_they_take()
     ctx.register_system_prompt_section("murmur-screen", when_to_ask)
     restore = install_current_launcher(ctx.manifest.version)
     if restore is not None:
