@@ -189,6 +189,14 @@ Since Hermes 1.1 an agent reads a file sent to it under a short name made of thr
 
 It's carried until upstream names it: check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_group_file_names.py`, and Murmur's contract suite checks it end to end (`test/contract/groups.contract.ts`, "takes a photo and a file with a message").
 
+## An OpenAI voice after 6 January 2027
+
+On that day OpenAI shuts down `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` ([its notice](https://developers.openai.com/api/docs/deprecations)). They're all the models its speech route has, and Hermes 1.1.1 has no other way to read a text out with OpenAI, so an agent on an OpenAI voice would fall silent: Read aloud and a call from a watch in Murmur, voice replies in messaging apps, and voice in Hermes's own apps. A call in Murmur on an OpenAI key or a ChatGPT plan isn't affected, because OpenAI's live voice is another model.
+
+`gpt-realtime-2.1-mini`, which OpenAI names in their place, only answers over a WebSocket, and it's made to talk with people rather than read to them. `patch-umbrel-openai-speech.py` carries upstream's own fix ([hermes-agent#175660](https://github.com/NousResearch/hermes-agent/pull/175660)) line for line. Until OpenAI turns a model away, nothing changes. From the first time it does, that key speaks over the Realtime API, a few sentences at a time, told to read them word for word. The voice stays the same, except for the three it doesn't have: onyx becomes cedar, fable becomes ballad and nova becomes coral.
+
+It's carried until a Hermes release has it: check the release notes on every Hermes bump. The image build stops at the patch once Hermes has the fix, or if the code around it moves. Its tests are in `tests/test_umbrel_openai_speech.py`.
+
 ## License
 
 MIT

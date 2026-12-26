@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-group-file-names.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -152,6 +152,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-folded-wakes.py && rm /app/pa
 # Say what a file shared in a group is called: agents there read it under a short name of Hermes's,
 # with nothing of its own. Drop it once upstream names it (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-group-file-names.py && rm /app/patch-umbrel-group-file-names.py
+# Keep an OpenAI voice speaking after 6 January 2027, when OpenAI shuts down its text-to-speech models:
+# once it turns one away, Hermes reads over the Realtime API instead. Upstream's own fix, before its release.
+# Drop it once a release has https://github.com/NousResearch/hermes-agent/pull/175660.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-openai-speech.py && rm /app/patch-umbrel-openai-speech.py
 RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 
