@@ -197,6 +197,12 @@ On that day OpenAI shuts down `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` ([its no
 
 It's carried until a Hermes release has it: check the release notes on every Hermes bump. The image build stops at the patch once Hermes has the fix, or if the code around it moves. Its tests are in `tests/test_umbrel_openai_speech.py`.
 
+## Search results an agent can open
+
+An agent with no search key of its own searches through ddgs, a library in Hermes that asks one free search engine after another until it has enough results. In November 2026 Brave Search began [encrypting where its results lead](https://brave.com/blog/google-goto-anti-scraping/), so whenever ddgs got to Brave first, every link the agent was given was a `/go/v1/…` with no website in it, in a search that said it went well. `patch-umbrel-search-links.py` leaves Brave out, and drops any other result whose link names no website. When that leaves none, the search counts as failed, and Hermes asks the free search services it falls back to.
+
+It's carried until the ddgs that Hermes pins leaves Brave out or can read its links: check on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_search_links.py`.
+
 ## License
 
 MIT
