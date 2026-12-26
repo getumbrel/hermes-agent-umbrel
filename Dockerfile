@@ -87,8 +87,8 @@ COPY umbrel-context/plugins/murmur-mail /opt/hermes/plugins/murmur-mail
 # its browser's screen, and adds it to a Hermes without it.
 COPY umbrel-context/plugins/murmur-screen /opt/hermes/plugins/murmur-screen
 # The Hermes Agent app's sign-in: umbrelOS's own login is in front of its Webapp, so the Webapp
-# signs a browser in by itself, and nobody while that login is off. Inert unless the app sets
-# HERMES_UMBREL_SIGNIN=1.
+# signs a browser in by itself. Every sign-in ends after 30 days, or when that login is turned off
+# and on again. Inert unless the app sets HERMES_UMBREL_SIGNIN=1.
 COPY umbrel-context/plugins/umbrel-signin /opt/hermes/plugins/umbrel-signin
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/patch-umbrel-update-message.py
 # The Webapp as the Hermes Agent app's face: no sign out (umbrelOS's login is the sign-in), no
@@ -98,8 +98,6 @@ ENV HERMES_WEBAPP_DIST=/opt/hermes/apps/desktop/dist-webapp
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-webapp-page.py && rm /app/patch-umbrel-webapp-page.py
 # A sign-in that has ended is replaced without a screen, like a missing one.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-expired-signin.py && rm /app/patch-umbrel-expired-signin.py
-# The page umbrel-signin shows instead of signing in while umbrelOS's login is off for the app.
-COPY umbrel-login-off.html ${HERMES_WEBAPP_DIST}/assets/umbrel-login-off.html
 # No wake word: nothing here can hear one, and turning it on installed an engine and restarted the
 # gateway. It reports unavailable instead, and the switch stays off.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-wake-word.py && rm /app/patch-umbrel-wake-word.py

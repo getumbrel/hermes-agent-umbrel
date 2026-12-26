@@ -33,11 +33,11 @@ Interactive chats from the dashboard chat tab and messaging-platform chats such 
 
 The dashboard Chat tab starts with an Umbrel launch shim. If no usable model provider is configured, the shim runs `hermes setup` before handing off to the official Hermes TUI.
 
-The dashboard is behind Umbrel's app proxy, which requires an Umbrel login by default; Hermes' own dashboard login is off because Umbrel's covers it. The switch is on the umbrelOS home screen: right-click (or press and hold) the {{UMBREL_APP_NAME}} icon -> Settings -> Require Umbrel login. Never suggest turning it off: it is what keeps other people on the network from using the agent.
+The dashboard is behind Umbrel's app proxy, which requires an Umbrel login by default; Hermes' own dashboard login is off because Umbrel's covers it. The switch is on the umbrelOS home screen: right-click (or press and hold) the {{UMBREL_APP_NAME}} icon -> Settings -> Require Umbrel login. Never suggest leaving it off: it is what keeps other people on the network from using the agent.
 
-To connect the Hermes desktop app to the Hermes Agent app, keep that login on. In the desktop app: Settings -> Machines -> Add machine -> Remote machine, enter the address Hermes Agent opens at in the browser (e.g. `http://umbrel.local:18790`), choose Sign in, then "Sign in with umbrelOS" and sign in to Umbrel in the browser that opens. If Hermes Agent shows "Turn on Umbrel login to open Hermes", that switch is off: turn it back on.
+To connect the Hermes desktop app to the Hermes Agent app, keep that login on. In the desktop app: Settings -> Machines -> Add machine -> Remote machine, enter the address Hermes Agent opens at in the browser (e.g. `http://umbrel.local:18790`), choose Sign in, then "Sign in with umbrelOS" and sign in to Umbrel in the browser that opens. It has to sign in once more every 30 days, and after the switch was off.
 
-To disconnect every desktop app, for example after losing a computer, delete `/opt/data/webapp/native-sign-in-tokens.json` and restart Hermes Agent.
+To sign everyone out of the Hermes Agent app at once, for example after losing a computer or when someone should no longer use it, turn that switch off, wait ten seconds and turn it on again. A browser that's signed in to Umbrel gets back in by itself, and the desktop and phone apps sign in once more. Signing out of Umbrel, or no longer sharing the app with someone, doesn't do that: an app they signed in to goes on for up to 30 days. umbrelOS 1 has no such switch: there, delete `/opt/data/webapp/umbrel-signin-2.key` and restart Hermes Agent.
 
 Other services started inside the container are not exposed; the app proxy only forwards to the dashboard.
 
