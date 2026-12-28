@@ -33,7 +33,11 @@ Three changes:
    PERSISTENCE_ONLY_MESSAGE_FIELDS (agent/message_metadata.py), which every request strips
    (agent/turn_context.py) and the token estimate skips, so neither reaches the model. The agent
    then reads a wake as Hermes's own, as on the TUI path: a wake no longer anchors the kept tail or
-   seeds a summary's focus as if the person had asked it.
+   seeds a summary's focus as if the person had asked it. One note goes: `presentation: "user"`, where
+   the store has joined a message of Hermes's own (its task list, a change of model) onto one of the
+   person's that got no answer (session_rules/turns.py, _merge_consecutive_users). It says the person
+   wrote all of it, so a summary would quote Hermes's part as theirs; without it, Hermes tells the two
+   apart (session_rules/user_provenance.py, project_human_constituents).
 2. Both project_compaction_message_for_display: drop the kind only when it's "hidden".
 3. _project_for_display: the same, and a carrier Hermes wrote itself (any kept kind but steer and
    content_refused, which are the person's own words) is given back as what it said, as
@@ -45,7 +49,9 @@ A message already saved bare by a summary before this stays bare; Murmur still r
 or finished-command wake saved so by its words.
 
 Carried until upstream Hermes ships its own fix; then drop this file, its test, and its COPY and
-RUN lines in the Dockerfile. Upstream issue: (to file; draft with the change that added this).
+RUN lines in the Dockerfile. Upstream issue: https://github.com/NousResearch/hermes-agent/issues/162701
+for the first way (a fix waits in pull request #177593, which leaves a message's other notes out), and pull
+request #150727 for the second.
 On a Hermes bump, a failed apply here ("anchor not found", or "_build_replay_entry already keeps
 display_kind") is the signal to check whether upstream changed or fixed this. Check its release
 notes even when this applies cleanly: a fix made elsewhere could leave these lines as they are.
@@ -70,6 +76,9 @@ REPLAY_KEEPS_MARKS = REPLAY_KEEPS + """    # Umbrel (patch-umbrel-folded-wakes.p
         entry["display_kind"] = msg["display_kind"]
     if isinstance(msg.get("display_metadata"), dict) and msg["display_metadata"]:
         entry["display_metadata"] = {**msg["display_metadata"], **entry.get("display_metadata", {})}
+        # The store can join one of Hermes's own onto a message of the person's: then not all of it is theirs.
+        if msg.get(MERGED_TURN_PREFIX) and entry["display_metadata"].get("presentation") == "user":
+            del entry["display_metadata"]["presentation"]
 """
 
 # 2. The shared display projection (two copies: one in agent/, one in session_rules/).

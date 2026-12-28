@@ -32,7 +32,8 @@ REPORT = (
     "Mostly glowing."
 )
 NOTES = {"display_text": "Subagent Task Completed: Read the reviews", "delegation_id": "deleg_1"}
-YOURS = {"gateway_input_owner": "o", "submission_id": "hosted:1", "reactions": [{"emoji": "👍", "author": "user"}]}
+YOURS = {"gateway_input_owner": "o", "submission_id": "hosted:1", "presentation": "user",
+         "reactions": [{"emoji": "👍", "author": "user"}]}
 LOVED = {"reactions": [{"emoji": "❤️", "author": "user"}]}
 
 
@@ -191,6 +192,21 @@ class GatewayPath(unittest.TestCase):
                 [row] = [r for r in rows if r.get(COMPRESSED_SUMMARY_METADATA_KEY) and r["role"] == "user"]
                 self.assertIsNone(row.get("display_kind"))
                 self.assertEqual(row["display_content"], "Book it")
+
+    def test_what_hermes_adds_to_an_unanswered_message_is_never_the_persons(self):
+        # The store gives the two back as one (session_rules/turns.py, _merge_consecutive_users). Hermes tells them
+        # apart again, unless a note says the person wrote it all.
+        notes = {key: value for key, value in YOURS.items() if key != "presentation"}
+        for added, mark in ((f"{turns.TODO_INJECTION_HEADER}\n- [>] 1. Book the train (in_progress)", None),
+                            ("[System: The active model for this chat has changed to big. Use it.]", "model_switch")):
+            with self.subTest(added=added):
+                self.db.append_message("chat", "user", "Book it", display_metadata=YOURS)
+                self.db.append_message("chat", "user", added, display_kind=mark)
+                self.db.append_message("chat", "assistant", "Booked")
+                joined = self.replayed()[-2]
+                self.assertEqual(joined["content"], f"Book it\n\n{added}")
+                self.assertEqual(turns.extract_human_user_text(joined), "Book it")
+                self.assertEqual(joined["display_metadata"], notes)
 
     def test_a_message_whose_words_changed_stays_as_it_is(self):
         self.db.append_message("chat", "user", REPORT, display_kind="async_delegation_complete", display_metadata=NOTES)
