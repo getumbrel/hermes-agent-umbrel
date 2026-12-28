@@ -7,6 +7,8 @@ force-redacts every text file it stages through the same redact_sensitive_text, 
 meant for model egress ran over the agent's own files too. A card's values include short, common
 ones (its expiry month, "12"; its holder's name), so after any card fill an export came back with
 `"hue": 120` as `"hue": «redacted-vault-secret»0`, and its name and notes rewritten.
+patch-umbrel-card-values.py leaves only the number and the code registered, and a code can still turn
+up on its own in someone's files.
 
 Two changes:
 
@@ -38,8 +40,8 @@ DOCSTRING_END = '    fixtures are untouched.\n    """\n'
 DOCSTRING_END_NOTED = '''    fixtures are untouched.
 
     ``vault_values=False`` skips the exact-value scrub of vault secrets a fill registered. Those
-    values guard what goes back to the model, and they include short, common ones (a card's
-    expiry month, its holder's name), so a pass over a profile's own files must not apply them.
+    values guard what goes back to the model, and they include short ones (a card's code), so a
+    pass over a profile's own files must not apply them.
     """
 '''
 VAULT_SCRUB = "    text = redact_secret_source_values(redact_registered_vault_values(text))\n"
@@ -50,8 +52,8 @@ VAULT_SCRUB_UNLESS = """    if vault_values:
 
 # 2. The export asks for it.
 EXPORT_SCRUB = "        redacted = redact_sensitive_text(_mask_secret_envelopes(text), force=True)\n"
-EXPORT_SCRUB_KEEPS = """        # Not the vault values a browser fill registered: they guard model egress, and a card's
-        # expiry month or holder's name would rewrite unrelated text across the whole profile.
+EXPORT_SCRUB_KEEPS = """        # Not the vault values a browser fill registered: they guard model egress, and a short one
+        # (a card's code) would rewrite unrelated text across the whole profile.
         redacted = redact_sensitive_text(_mask_secret_envelopes(text), force=True, vault_values=False)
 """
 

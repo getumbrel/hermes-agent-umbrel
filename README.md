@@ -204,6 +204,12 @@ An agent with no search key of its own searches through ddgs, a library in Herme
 
 It's carried until the ddgs that Hermes pins leaves Brave out or can read its links: check on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_search_links.py`.
 
+## After an agent pays with a card
+
+Hermes fills a saved card in for an agent without showing it: it remembers the card's values, and blanks them out of all the agent reads and says until Hermes restarts. That was every value of the card, and most of them are in ordinary text. Once an agent had paid with a card that expires in December 2030, its "Dinner is at 12:30" was kept as "Dinner is at «redacted-vault-secret»:30", the prices and dates on the pages it read were missing digits, and a file it made in a folder with "12" in its name was never found. `patch-umbrel-card-values.py` hides the two that are secret, the number and the code, and leaves the month, year, name and postal code alone. The number is hidden in the groups a checkout shows it in too, the code only on its own (123 stays in 11234 and in $123.50), and the page shows both as dots, the way it shows a password.
+
+It's carried until upstream Hermes hides no more than that: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch (related: [NousResearch/hermes-agent#120655](https://github.com/NousResearch/hermes-agent/issues/120655)). Its tests are in `tests/test_umbrel_card_values.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/vault.contract.ts`, "keeps a filled card's number and code from the agent, and nothing else").
+
 ## License
 
 MIT
