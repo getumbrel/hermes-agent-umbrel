@@ -204,6 +204,16 @@ An agent with no search key of its own searches through ddgs, a library in Herme
 
 It's carried until the ddgs that Hermes pins leaves Brave out or can read its links: check on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_search_links.py`.
 
+## A saved card for any website
+
+Hermes keeps a card for one website, the exact one it was saved for, so an agent couldn't pay in a shop its person didn't think of beforehand: a card for shop.example isn't filled in at www.shop.example. With `patch-umbrel-any-site-cards.patch` a card can be for any website instead (`any_site`), and [Murmur](https://github.com/getumbrel/murmur) offers that wherever `vault.list` says so (`features`). Every card stays as it is until its person changes it.
+
+- **They're asked every time**, whatever the agent's approvals are set to, about the page's own address, and told when no saved card was used there before. They're only asked where there's a card field to fill in. A card goes into secure pages (https) alone, and if the page goes somewhere else while they're asked, nothing is filled in.
+- **Frames.** Many shops leave their card fields to a payment company, which keeps them in a frame of its own. Any card, for one website or for all, is now filled in there too: in the frames of Stripe, Shopify, PayPal, Braintree, Adyen, Checkout.com, Square and Mollie (`_PAYMENT_FRAMES` in `tools/browser_vault_tool.py`), and in the shop's own. It never goes into any other frame, or into one inside it: an ad could bring along a payment company's frame that pays the advertiser. Where a shop's card fields are with another company, the agent is told there's nothing it can fill in.
+- **Which checkout.** It's the one in the tab the agent is on. If that isn't known and checkouts are open on several sites, nothing is filled in and the agent is told to close the others.
+
+It's a plain diff, for its length. It's carried until upstream Hermes can keep a card for any site, as [hermes-agent#146282](https://github.com/NousResearch/hermes-agent/pull/146282) proposes: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. The cards saved with ours then have to be moved over. Its tests are in `tests/test_umbrel_any_site_cards.py`: every rule here, in the image's own browser, on made-up shops, ads and payment companies.
+
 ## After an agent pays with a card
 
 Hermes fills a saved card in for an agent without showing it: it remembers the card's values, and blanks them out of all the agent reads and says until Hermes restarts. That was every value of the card, and most of them are in ordinary text. Once an agent had paid with a card that expires in December 2030, its "Dinner is at 12:30" was kept as "Dinner is at «redacted-vault-secret»:30", the prices and dates on the pages it read were missing digits, and a file it made in a folder with "12" in its name was never found. `patch-umbrel-card-values.py` hides the two that are secret, the number and the code, and leaves the month, year, name and postal code alone. The number is hidden in the groups a checkout shows it in too, the code only on its own (123 stays in 11234 and in $123.50), and the page shows both as dots, the way it shows a password.

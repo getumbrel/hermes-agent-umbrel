@@ -1,0 +1,1108 @@
+Let a saved card be for any website, asked about before each use.
+
+Hermes keeps a card for one website, the exact one it was saved for: a card for shop.example isn't filled
+in at www.shop.example, and one that's saved without a website isn't filled in anywhere. So an agent can't
+pay in a shop its person didn't think of beforehand. And many shops leave their card fields to a payment
+company, which keeps them in a frame of its own, where Hermes fills nothing in at all.
+
+1. agent/vault_store.py, tui_gateway/ and hermes_cli/vault.py: a card can be for any website (any_site) in
+   place of its one (origin). Every card stays as it is until its person changes it. A card's uses are noted
+   (used_on), and vault.list says that this Hermes has such cards (features), which is what Murmur goes by.
+2. tools/browser_vault_tool.py: a card for any website goes into any secure page, once its person has said
+   yes to that page's own address. They're asked every time, whatever the agent's approvals are set to, but
+   only where there's a card field to fill in, and they're told when no card was used there before. With
+   checkouts open on several sites, and no telling which of them the agent is on, nobody gets it.
+3. The same file and browser/supervisor*.py: any card is also filled in where the shop's page has its card
+   fields in a frame, if that's a payment company's (_PAYMENT_FRAMES) or the shop's own. No other frame gets
+   it, and neither does what's inside one: an ad could bring along a payment company's frame that pays the
+   advertiser.
+4. agent/vault_login_classifier.py: what the payment companies' own fields take. Theirs come with copies for
+   the browser's autofill that nobody sees, and PayPal's shows a card's number as its last four.
+5. approval/prompt.py, agent/managed_worker.py, gateway/ and tui_gateway/contracts/: the question says what
+   it's about in parts too (payment), for an app that shows it its own way, wherever Hermes keeps the chat.
+
+This one is a plain diff, for its length. To change it, apply it to a Hermes checkout that has the patches
+before it in the Dockerfile, and put the new `git diff` below these lines.
+
+Carried until upstream Hermes can keep a card for any site; then drop this file, its COPY and RUN lines in
+the Dockerfile, and tests/test_umbrel_any_site_cards.py. The cards saved with it then have to be moved over,
+and Murmur has to learn upstream's name for them.
+Proposed upstream, in a way of its own: https://github.com/NousResearch/hermes-agent/pull/146282
+On a Hermes bump, a failed apply here ("patch does not apply") is the signal to check whether upstream
+changed or fixed this. Check its release notes even when this applies cleanly.
+
+diff --git a/agent/managed_worker.py b/agent/managed_worker.py
+index bd37492db..d75f15c1c 100644
+--- a/agent/managed_worker.py
++++ b/agent/managed_worker.py
+@@ -188,7 +188,8 @@ ACTIVITY_FRAME = {'type': 'activity'}
+ # one set, so a field the gate adds (``runs_on``, ``boundary``, ``why``, the connector ``effect``) is never
+ # stripped on one side and refused on the other.
+ APPROVAL_FRAME_FIELDS = frozenset({'request_id', 'command', 'description', 'allow_session', 'allow_permanent',
+-                                   'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect', 'kind', 'jobs'})
++                                   'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect', 'kind', 'jobs',
++                                   'payment'})
+ 
+ 
+ def activity_interval(wedge_timeout):
+diff --git a/agent/vault_login_classifier.py b/agent/vault_login_classifier.py
+index fd21920b2..de9165071 100644
+--- a/agent/vault_login_classifier.py
++++ b/agent/vault_login_classifier.py
+@@ -299,6 +299,7 @@ _LOGIN_CONTROL_INSPECTION_JS_TEMPLATE = """(() => {
+       ].join(" "),
+       name: [element.name, element.id].join(" "),
+       type: element.tagName === "SELECT" ? "select" : (element.type || ""),
++      reachable: element.tabIndex >= 0,
+     }];
+   });
+   return JSON.stringify(out);
+@@ -602,6 +603,8 @@ __OPTION_MATCH__
+   const holds = (f, shown) => {
+     const want = String(f.value);
+     if (shown === want) return true;
++    // A card number whose field shows only the last four once it's left (PayPal's).
++    if (f.token === "cc-number" && /^[\s\u2022*]{8,}\d{4}$/.test(shown)) return digits(want).endsWith(shown.slice(-4));
+     const same = sameMeaning[f.token];
+     return Boolean(same) && digitsAndSeparators(want) && digitsAndSeparators(shown) && same(want, shown);
+   };
+diff --git a/agent/vault_store.py b/agent/vault_store.py
+index 148407018..e9117a767 100644
+--- a/agent/vault_store.py
++++ b/agent/vault_store.py
+@@ -59,6 +59,9 @@ REQUIRED_FIELDS = {"payment": ("card_number", "exp_month", "exp_year", "cvc"),
+ 
+ _DEFAULT_PORTS = {"http": 80, "https": 443}
+ 
++# How many sites a card remembers it was filled in on.
++USED_ON_LIMIT = 20
++
+ _LOCK = threading.Lock()
+ 
+ # fcntl is Unix-only; Windows locks a byte range with msvcrt (same shape as tools/skill_usage.py).
+@@ -231,6 +234,12 @@ class VaultItemMeta:
+     # this list — no wildcard or subdomain inference is ever derived from it.
+     allowed_origins: tuple = ()
+     revision: int | None = None
++    # A payment card for any website (``origin`` is then None).
++    any_site: bool = False
++    # The site a card was last saved for: its ``origin``, or the one it had before it was for any website.
++    saved_for: Optional[str] = None
++    # Where a payment card was filled in: ``(origin, ISO time)``, the latest first.
++    used_on: tuple = ()
+ 
+     def to_dict(self) -> dict[str, Any]:
+         out = {
+@@ -249,6 +258,10 @@ class VaultItemMeta:
+             out["has_otp"] = True
+         if len(self.allowed_origins) > 1:
+             out["allowed_origins"] = list(self.allowed_origins)
++        if self.any_site:
++            out["any_site"] = True
++        if self.used_on:
++            out["used_on"] = [{"origin": origin, "at": at} for origin, at in self.used_on]
+         return out
+ 
+ 
+@@ -597,6 +610,7 @@ class VaultStore:
+         label: str,
+         secret: dict[str, Any],
+         origin: Optional[str] = None,
++        any_site: bool = False,
+     ) -> VaultItemMeta:
+         """Add an item. ``secret`` is the sensitive payload (encrypted at rest).
+ 
+@@ -605,9 +619,10 @@ class VaultStore:
+         identifier fields are NOT secret — they are moved into item metadata
+         (the agent may see and type the identifier itself); only
+         ``password`` stays in the encrypted secret payload. ``payment`` and
+-        ``address`` payloads remain fully secret.
++        ``address`` payloads remain fully secret. ``any_site`` saves a card for any website
++        instead of ``origin``.
+         """
+-        fields = self._validated(kind, label, secret, origin)
++        fields = self._validated(kind, label, secret, origin, any_site)
+         item_id = f"vault_{uuid.uuid4().hex[:12]}"
+         record = {
+             "id": item_id,
+@@ -627,6 +642,7 @@ class VaultStore:
+         *,
+         label: Optional[str] = None,
+         origin: Optional[str] = None,
++        any_site: Optional[bool] = None,
+         secret: Optional[dict[str, Any]] = None,
+         expected_revision: int | None = None,
+     ) -> VaultItemMeta:
+@@ -638,7 +654,8 @@ class VaultStore:
+         (``otp_secret``, ``address_line2``, ...); the merged item is re-validated exactly as
+         ``add_item`` validates a new one, so a required field can never end up empty. ``id``,
+         ``kind`` and ``created_at`` never change; the write is one read-modify-write under the
+-        store lock.
++        store lock. ``any_site`` lets a card be used on any website, and an ``origin`` binds it to
++        that one again.
+         """
+         if secret is not None and not isinstance(secret, dict):
+             raise VaultError("secret must be an object")
+@@ -665,13 +682,20 @@ class VaultStore:
+                         merged.pop(key, None)
+                 else:
+                     merged[key] = value
++            if any_site is None:
++                any_site = self._meta(rec).any_site and not origin
++            elif not any_site and not (origin or rec.get("origin")):
++                raise VaultError("origin is required for a card that is not for any site")
+             fields = self._validated(
+                 kind,
+                 rec.get("label", "") if label is None else label,
+                 merged,
+-                rec.get("origin") if origin is None else origin,
++                (None if any_site else rec.get("origin")) if origin is None else origin,
++                any_site,
+             )
+             updated = {**rec, **fields, "revision": revision + 1, "updated_at": datetime.now(UTC).isoformat()}
++            if any_site and rec.get("origin"):
++                updated["saved_for"] = rec["origin"]
+             items[index] = updated
+             self._write_all(items)
+         return self._meta(updated)
+@@ -688,6 +712,27 @@ class VaultStore:
+         except Exception:
+             return False
+ 
++    def record_use(self, item_id: str, origin: str) -> None:
++        """Remember that a card was filled in on ``origin``: one entry per site, the latest first."""
++        origin = normalize_origin(origin)
++        with self._locked():
++            items = self._read_all()
++            rec = next((r for r in items if r.get("id") == item_id and r.get("kind") == "payment"), None)
++            if rec is None:
++                return
++            others = [{"origin": o, "at": at} for o, at in self._meta(rec).used_on if o != origin]
++            rec["used_on"] = [{"origin": origin, "at": datetime.now(UTC).isoformat()}, *others][:USED_ON_LIMIT]
++            self._write_all(items)
++
++    def used_before(self, origin: str) -> Optional[bool]:
++        """Whether any saved card was filled in on ``origin`` before. ``None``: none that is noted, but one was saved
++        for this very site, so it isn't new to the user, and uses from before they were noted aren't known."""
++        origin = normalize_origin(origin)
++        cards = [meta for meta in self.list_items() if meta.kind == "payment"]
++        if any(origin == used for meta in cards for used, _ in meta.used_on):
++            return True
++        return None if any(origin == meta.saved_for for meta in cards) else False
++
+     def remove_item(self, item_id: str) -> bool:
+         with self._locked():
+             items = self._read_all()
+@@ -725,12 +770,16 @@ class VaultStore:
+ 
+     @staticmethod
+     def _validated(
+-        kind: str, label: str, secret: dict[str, Any], origin: Optional[str]
++        kind: str, label: str, secret: dict[str, Any], origin: Optional[str], any_site: bool = False
+     ) -> dict[str, Any]:
+-        """The stored fields (label, origin, identifier_type, identifier, secret) for a full item,
++        """The stored fields (label, origin, any_site, identifier_type, identifier, secret) for a full item,
+         or ``VaultError`` — the one validation path ``add_item`` and ``update_item`` share."""
+         if kind not in VAULT_KINDS:
+             raise VaultError(f"unknown vault kind {kind!r} (expected one of {VAULT_KINDS})")
++        if any_site and kind != "payment":
++            raise VaultError("only a payment card can be for any site")
++        if any_site and origin:
++            raise VaultError("a card is for one site or for any, not both")
+         label = (label or "").strip()
+         if not label:
+             raise VaultError("label is required")
+@@ -767,6 +816,7 @@ class VaultStore:
+         return {
+             "label": label,
+             "origin": norm_origin,
++            "any_site": any_site,
+             "identifier_type": identifier_type,
+             "identifier": identifier,
+             "secret": dict(secret),
+@@ -785,6 +835,10 @@ class VaultStore:
+             identifier_type=rec.get("identifier_type") if identifier else None,
+             identifier=identifier or None,
+             has_otp=bool((rec.get("secret") or {}).get("otp_secret")),
++            # A Hermes without this can bind such a card to a site and leave the mark: the site counts.
++            any_site=rec.get("any_site") is True and not rec.get("origin"),
++            saved_for=rec.get("origin") or rec.get("saved_for"),
++            used_on=tuple((u["origin"], str(u.get("at") or "")) for u in rec.get("used_on") or ()),
+         )
+ 
+ 
+diff --git a/approval/prompt.py b/approval/prompt.py
+index 7d74e1976..464516785 100644
+--- a/approval/prompt.py
++++ b/approval/prompt.py
+@@ -315,7 +315,7 @@ def _remembered_consent(session_key: str, choice, remember_key: str | None, unre
+ def request_elicitation_consent(message: str, description: str, *,
+                                 timeout_seconds: int | None = None,
+                                 surface: str = "mcp-elicitation", title: str = "Confirm this action?",
+-                                remember_key: str | None = None) -> str:
++                                remember_key: str | None = None, details: dict | None = None) -> str:
+     """Route an MCP elicitation request to the surface owning the active session:
+     gateway sessions through ``_await_gateway_decision``, CLI/TUI through
+     ``prompt_dangerous_approval``. Always fails closed: a missing notify_cb in a
+@@ -325,7 +325,9 @@ def request_elicitation_consent(message: str, description: str, *,
+ 
+     Without *remember_key* the consent covers one call, so every surface offers only
+     once/deny. With it, the session and always choices are offered and recorded under
+-    that approval key; the caller checks ``approval.gate.is_approved`` before asking."""
++    that approval key; the caller checks ``approval.gate.is_approved`` before asking.
++
++    *details* (never a secret) goes to an app along with the words, for a card that shows what is asked."""
+     from approval import gate as _a
+     try:
+         session_key = _ctx.get_current_session_key()
+@@ -357,7 +359,7 @@ def request_elicitation_consent(message: str, description: str, *,
+             return "decline"
+         try:
+             decision = _gw._await_gateway_decision(
+-                session_key, notify_cb, {"command": message, "description": description,
++                session_key, notify_cb, {**(details or {}), "command": message, "description": description,
+                                          "pattern_key": "mcp_elicitation",
+                                          "pattern_keys": ["mcp_elicitation"],
+                                          "allow_session": scoped, "allow_permanent": scoped}, surface=surface)
+diff --git a/browser/supervisor.py b/browser/supervisor.py
+index 1886bd6de..d294e7ebe 100644
+--- a/browser/supervisor.py
++++ b/browser/supervisor.py
+@@ -354,12 +354,50 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+             return _fail(f"Input.insertText failed: {response['error']}")
+         return {"ok": True}
+ 
++    def page_frames(self, *, session_id: str, timeout: float = 10.0) -> list[dict[str, Any]]:
++        """The frames of the page on ``session_id``, read fresh: the page's own first, each after its parent, as
++        ``{"frame_id", "parent_id", "url", "origin", "site", "session_id"}``. ``site`` is the name its host is
++        registered under, as the browser has it. Empty once the supervisor has moved off that session."""
++        loop = self._loop
++        if loop is None or not loop.is_running() or session_id != self.current_page_session():
++            return []
++        try:
++            return _schedule(self._read_page_frames(session_id, timeout=timeout), loop, timeout=timeout + 1)
++        except Exception as exc:  # health: allow BLE001 -- a page that moved mid-read has no frames to offer
++            logger.debug("reading the page's frames failed: %s", exc)
++            return []
++
++    def evaluate_in_frame(self, frame: dict[str, Any], expression: str, *, session_id: Optional[str],
++                          timeout: float = 10.0) -> dict[str, Any]:
++        """``evaluate_runtime`` for one of ``page_frames``: by value, never awaited, and refused once the
++        supervisor has moved off the page session ``session_id``. The script runs in a world of its own: it
++        has the frame's page, and none of that page's script can reach it."""
++        loop = self._loop
++        if loop is None or not loop.is_running():
++            return _fail("supervisor loop is not running")
++        if session_id is None or session_id != self.current_page_session():
++            return _fail(_SESSION_CHANGED, code="session_changed")
++
++        async def _eval() -> dict[str, Any]:
++            own = {"session_id": frame["session_id"], "timeout": timeout}
++            world = await self._cdp("Page.createIsolatedWorld", {"frameId": frame["frame_id"], "worldName": "hermes-vault"}, **own)
++            return await self._cdp("Runtime.evaluate", {"expression": expression, "returnByValue": True,
++                                                       "contextId": world["result"]["executionContextId"]}, **own)
++
++        try:
++            result = _schedule(_eval(), loop, timeout=timeout * 2 + 1).get("result", {})
++        except Exception as exc:  # health: allow BLE001 -- a frame that went away is a failed script
++            return _err(exc)
++        if details := result.get("exceptionDetails"):
++            return _fail(str(details.get("text") or "JavaScript exception"))
++        return {"ok": True, "result": result.get("result", {}).get("value")}
++
+     def set_driven_target(self, target_id: Optional[str]) -> None:
+         """Record the CDP target the task's browser_exec session drives (None: unknown)."""
+         with self._state_lock:
+             self._driven_target_id = target_id
+ 
+-    def focus_page(self, origin: str | tuple[str, ...], *, accept: Optional[str] = None,
++    def focus_page(self, origin: str | tuple[str, ...], *, accept: Optional[str] = None, sole: bool = False,
+                    timeout: float = 10.0) -> dict[str, Any]:
+         """Re-attach the supervisor's page session to an open page target on ``origin``
+         (``scheme://host[:port]``, or a tuple of them for an item saved for several sites). The
+@@ -369,7 +407,9 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+         one. When the tab browser_exec drives (``set_driven_target``) is on one of the origins it is the
+         only candidate, probe or not: on a shared CDP browser another matching tab can be another
+         session's or a stale one, and that holds across all the origins at once (a tab on the first
+-        saved site never outranks the driven tab on the second). Returns
++        saved site never outranks the driven tab on the second). With ``sole``, tabs on several sites that
++        pass ``accept`` are a failure that names them in ``origins``: tabs come in no set order, so the first
++        could be any of them. Returns
+         ``{"ok": True, "url", "session_id"}`` (the session it attached, for the caller to pin) or
+         ``{"ok": False, "error"}``; on failure the previous session stays."""
+         wanted = (origin,) if isinstance(origin, str) else tuple(origin)
+@@ -404,6 +444,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+                 # Focus our own tab even before its form renders (the fill then finds no field) rather
+                 # than let the probe fall through to another session's tab on the same origin.
+                 candidates, probe = own, None
++            found: list[tuple[str, str]] = []
+             for target_id, url in candidates:
+                 sid = await _attach(target_id)
+                 if probe:
+@@ -412,6 +453,16 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+                     if not probed.get("result", {}).get("result", {}).get("value"):
+                         await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
+                         continue
++                found.append((sid, url))
++                if not sole:
++                    break
++            origins = sorted({normalize_origin(url) for _, url in found})
++            for sid, _ in found[1:] if len(origins) == 1 else found:
++                await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
++            if len(origins) > 1:
++                return {**_fail(f"the expected form is open on {len(origins)} sites"), "origins": origins}
++            if found:
++                sid, url = found[0]
+                 with self._state_lock:
+                     self._page_session_id = sid
+                 return {"ok": True, "url": url, "session_id": sid}
+diff --git a/browser/supervisor_frames.py b/browser/supervisor_frames.py
+index 64884fcb4..eed0138d9 100644
+--- a/browser/supervisor_frames.py
++++ b/browser/supervisor_frames.py
+@@ -19,6 +19,8 @@ logger = logging.getLogger("browser.supervisor")
+ # Snapshot caps for frame_tree — keep payloads bounded on ad-heavy pages.
+ FRAME_TREE_MAX_ENTRIES = 30
+ FRAME_TREE_MAX_OOPIF_DEPTH = 2
++# How many of a page's frames ``page_frames`` reads: enough for a shop full of ads.
++PAGE_FRAMES_MAX = 100
+ 
+ _AUTO_ATTACH_PARAMS = {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}
+ 
+@@ -133,6 +135,42 @@ class FrameTrackingMixin:
+             self._frames.update({fid: replace(f, cdp_session_id=None) for fid, f in self._frames.items()
+                                  if f.cdp_session_id == sid})
+ 
++    async def _read_page_frames(self, page_session: str, *, timeout: float) -> list[dict[str, Any]]:
++        """``CDPSupervisor.page_frames``, asked of the browser rather than put together from its events: attaching
++        to a tab again (``focus_page``) leaves the sessions of the frames seen before dead. A frame from another
++        site is a target of its own, which says what frame it's in."""
++        with self._state_lock:
++            sessions = {f.frame_id: f.cdp_session_id for f in self._frames.values() if f.is_oopif and f.cdp_session_id}
++        frames: dict[str, dict[str, Any]] = {}
++
++        async def _read(session_id: str, parent_id: Optional[str]) -> None:
++            tree = (await self._cdp("Page.getFrameTree", session_id=session_id, timeout=timeout))["result"]["frameTree"]
++            nodes = [(tree, parent_id)]
++            while nodes and len(frames) < PAGE_FRAMES_MAX:
++                node, inside = nodes.pop(0)
++                frame = node["frame"]
++                frames[frame["id"]] = {
++                    "frame_id": frame["id"], "parent_id": inside, "url": str(frame.get("url") or ""),
++                    "origin": str(frame.get("securityOrigin") or ""), "site": str(frame.get("domainAndRegistry") or ""),
++                    "session_id": session_id}
++                nodes += [(child, frame["id"]) for child in node.get("childFrames") or ()]
++
++        await _read(page_session, None)
++        targets = (await self._cdp("Target.getTargets", timeout=timeout))["result"]["targetInfos"]
++        waiting = {t["targetId"]: t.get("parentFrameId") for t in targets if t.get("type") == "iframe"}
++        while found := [target for target, inside in waiting.items() if inside in frames]:
++            for target in found:
++                inside = waiting.pop(target)
++                try:
++                    try:
++                        await _read(sessions[target], inside)
++                    except Exception:  # health: allow BLE001 -- no session of it yet, or one from before
++                        attached = await self._cdp("Target.attachToTarget", {"targetId": target, "flatten": True}, timeout=timeout)
++                        await _read(attached["result"]["sessionId"], inside)
++                except Exception as e:  # health: allow BLE001 -- the frame went away
++                    logger.debug("frame %s could not be read: %s", target[:16], e)
++        return list(frames.values())
++
+     def _build_frame_tree_locked(self) -> dict[str, Any]:
+         """Capped frame_tree payload (must hold state lock). Top frame = one with
+         no parent, preferring oopif=False; BFS from it, capped by
+diff --git a/gateway/session_ancillary.py b/gateway/session_ancillary.py
+index 19137fcbb..98bf52767 100644
+--- a/gateway/session_ancillary.py
++++ b/gateway/session_ancillary.py
+@@ -304,7 +304,8 @@ async def approvals(connection, ref, params, *, ack=False):
+                            'description': prompt['description'], 'choices': list(prompt['choices']),
+                            'allow_permanent': 'always' in prompt['choices'],
+                            **({'kind': prompt['approval_kind']} if 'approval_kind' in prompt else {}),
+-                           **({'jobs': deepcopy(prompt['jobs'])} if 'jobs' in prompt else {})}
++                           **({'jobs': deepcopy(prompt['jobs'])} if 'jobs' in prompt else {}),
++                           **({'payment': dict(prompt['payment'])} if 'payment' in prompt else {})}
+                           for _, prompt in pending]}
+ 
+ 
+diff --git a/gateway/session_pending_controls.py b/gateway/session_pending_controls.py
+index 90b186c09..64bb7c1c5 100644
+--- a/gateway/session_pending_controls.py
++++ b/gateway/session_pending_controls.py
+@@ -74,6 +74,8 @@ class PendingControls:
+                 prompt['why'] = _redact_approval_command(data['why'])
+             if (effect := redact_effect(data.get('effect'))) is not None:
+                 prompt['effect'] = effect
++            if isinstance(data.get('payment'), dict):  # a saved card, and the page it's for (tools/browser_vault_tool.py)
++                prompt['payment'] = dict(data['payment'])
+             if 'edit' in data:
+                 prompt['edit'] = deepcopy(data['edit'])
+                 prompt['choices'] = ['once', 'deny']
+diff --git a/hermes_cli/vault.py b/hermes_cli/vault.py
+index d93663937..1539be46e 100644
+--- a/hermes_cli/vault.py
++++ b/hermes_cli/vault.py
+@@ -132,7 +132,8 @@ def _cmd_list(args) -> None:
+         for col in ("Handle", "Source", "Kind", "Label", "Identifier", "Origin"):
+             table.add_column(col, style="bold" if col == "Handle" else None)
+         for source, meta in rows:
+-            table.add_row(meta.id, source, meta.kind, meta.label, meta.identifier or "-", meta.origin or "-")
++            table.add_row(meta.id, source, meta.kind, meta.label, meta.identifier or "-",
++                          meta.origin or ("any site" if meta.any_site else "-"))
+         c.print(table)
+         c.print("[dim]Passwords are never shown; the agent fills them server-side from the handle.[/]")
+     for name in locked:
+diff --git a/tools/browser_vault_context.py b/tools/browser_vault_context.py
+index c676a1e3c..56c9910e6 100644
+--- a/tools/browser_vault_context.py
++++ b/tools/browser_vault_context.py
+@@ -11,6 +11,7 @@ A plugin backend's failure arrives as ``PluginBackendError`` (fixed text, see
+ """
+ import json
+ from functools import wraps
++from urllib.parse import urlsplit
+ 
+ 
+ def plugin_errors_as_refusal(fn):
+@@ -32,6 +33,23 @@ def saved_origins(meta) -> list[str]:
+     return list(meta.allowed_origins) or ([str(meta.origin)] if meta.origin else [])
+ 
+ 
++def binds(meta, page_origin) -> bool:
++    """Whether a vault item may be filled in on ``page_origin``: one of its saved origins, or for a card for
++    any site a secure page."""
++    return page_origin in saved_origins(meta) or (for_any_site(meta) and secure_origin(page_origin))
++
++
++def for_any_site(meta) -> bool:
++    """A card the user lets the agent use on any site. Everything else is bound to the sites it was saved for."""
++    return meta.kind == "payment" and meta.any_site
++
++
++def secure_origin(origin) -> bool:
++    """https, or a page of this machine's own: what a browser itself treats as secure."""
++    parts = urlsplit(origin)
++    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1"))
++
++
+ def snapshot_refusal(backend, handle, meta, page_origin):
+     """Inside ``fill_context``: ``None`` when the item still binds ``page_origin``, else the refusal.
+     Only a backend with its own context is re-read (the built-in managers' metadata read is a full
+@@ -41,7 +59,7 @@ def snapshot_refusal(backend, handle, meta, page_origin):
+     if type(backend).fill_context is LoginBackend.fill_context:
+         return None
+     fresh = backend.get_meta(handle)
+-    if fresh is not None and fresh.kind == meta.kind and page_origin in saved_origins(fresh):
++    if fresh is not None and fresh.kind == meta.kind and binds(fresh, page_origin):
+         return None
+     return {"success": False, "error_type": "origin_mismatch",
+             "error": (f"Refused: the saved item changed before the fill and no longer binds {page_origin}. "
+diff --git a/tools/browser_vault_tool.py b/tools/browser_vault_tool.py
+index 9228f3ce9..6146d2ee5 100644
+--- a/tools/browser_vault_tool.py
++++ b/tools/browser_vault_tool.py
+@@ -20,6 +20,9 @@ paid per request) and available wherever a browser is. Its actions:
+   password never appears in tool results, logs, or the session DB, and its
+   exact bytes are registered with the browser-result redaction boundary so
+   no later browser tool call can echo them back to the model.
++  A card saved for any site (``any_site``) is the one item with no bound origin: it goes into any
++  secure (https) page, once the user has said yes to that page's own origin. A checkout's card fields
++  are filled in a payment company's frame too, and in the site's own, never in any other.
+ - ``enter_code`` → a one-time code for the current page: minted from a saved
+   login's authenticator key (same origin binding as ``fill``, checked before
+   the code is generated) or typed by the user into their surface's prompt.
+@@ -37,14 +40,16 @@ import logging
+ import time
+ from contextlib import contextmanager
+ from contextvars import ContextVar
+-from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Any, Dict, Generator, Optional
++from dataclasses import dataclass, replace
++from typing import TYPE_CHECKING, Any, Callable, Dict, Generator, Optional
+ 
+ from agent.browser_page_backend import BrowserBackend, PageValue, is_page_value
+ from agent.vault_store import normalize_origin
+-from tools.browser_vault_context import plugin_errors_as_refusal, saved_origins, snapshot_refusal, write_backend_code
++from tools.browser_vault_context import (binds, for_any_site, plugin_errors_as_refusal, saved_origins, secure_origin,
++                                         snapshot_refusal, write_backend_code)
+ 
+ if TYPE_CHECKING:
++    from agent.vault_login_classifier import ClassifiedLoginControl
+     from browser.supervisor import CDPSupervisor
+ 
+ logger = logging.getLogger(__name__)
+@@ -107,6 +112,9 @@ class _Pin:
+ # the operation never inspected. None = no operation is running.
+ _fill_pin: ContextVar[Optional[_Pin]] = ContextVar("vault_fill_pin", default=None)
+ 
++# The frame of that page the script goes to: one of a checkout's payment frames, or None for the page itself.
++_fill_frame: ContextVar[Optional[dict[str, Any]]] = ContextVar("vault_fill_frame", default=None)
++
+ _MOVED = {"success": False, "error_type": "supervisor_required",
+           "error": "The browser moved to another tab or is reconnecting since the page origin was checked. "
+                    "Nothing was written; retry in a moment."}
+@@ -170,7 +178,25 @@ def _holds_checked_session(task_id: str, checked: Optional[str]) -> bool:
+ 
+ 
+ @contextmanager
+-def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
++def _in_frame(frame: Optional[dict[str, Any]]) -> Generator[None, None, None]:
++    """Send the scripts inside this block to ``frame`` of the page (None: to the page itself)."""
++    token = _fill_frame.set(frame)
++    try:
++        yield
++    finally:
++        _fill_frame.reset(token)
++
++
++def _run_script(supervisor: Any, expression: str, session: Optional[str]) -> dict[str, Any]:
++    """One script on the page session ``session``, in the page or in the frame ``_in_frame`` names."""
++    frame = _fill_frame.get()
++    if frame is not None:
++        return supervisor.evaluate_in_frame(frame, expression, session_id=session)
++    return supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
++
++
++@contextmanager
++def _stamps_removed(task_id: str, nonce: str, frames: tuple[dict[str, Any], ...] = ()) -> Generator[None, None, None]:
+     """Remove the stamps of the inspection ``nonce`` on every exit of the operation that made them.
+ 
+     Each operation stamps under its own attribute name, so nothing else ever removes them, and a
+@@ -184,7 +210,9 @@ def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
+     try:
+         yield
+     finally:
+-        _eval_js(task_id, build_unstamp_js(nonce))
++        for frame in (None, *frames):
++            with _in_frame(frame):
++                _eval_js(task_id, build_unstamp_js(nonce))
+ 
+ 
+ @contextmanager
+@@ -238,7 +266,7 @@ def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
+     if supervisor is None:
+         return {"success": False, "error": "no supervised browser session for this task; open the page with "
+                                            "browser_exec first"}
+-    sup = supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
++    sup = _run_script(supervisor, expression, session)
+     if sup.get("ok"):
+         return {"success": True, "result": sup.get("result")}
+     return {"success": False, "error": str(sup.get("error") or "evaluate failed")}
+@@ -308,7 +336,7 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
+         return _page_eval(page, task_id, expression, secret=True)
+     assert supervisor is not None
+     try:
+-        sup = supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
++        sup = _run_script(supervisor, expression, session)
+     except Exception as exc:  # health: allow BLE001 -- its text can quote the expression, i.e. the secret
+         logger.debug("vault fill: secret-bearing evaluate raised %s", type(exc).__name__)
+         return {"success": False, "error_type": "eval_failed",
+@@ -379,10 +407,19 @@ def _deep_probe(selector: str, *, rendered: bool = True) -> str:
+             + json.dumps(selector) + ", " + shown + ")")
+ 
+ 
++# Payment companies keep a shop's card fields in frames of their own, so that the number never passes through
++# the shop's page. The hosts those frames come from, each with every name in front of it: Stripe, Shopify,
++# PayPal, Braintree, Adyen, Checkout.com, Square and Mollie.
++_PAYMENT_FRAMES = ("js.stripe.com", "checkout.stripe.com", "checkout.pci.shopifyinc.com", "www.paypal.com",
++                   "assets.braintreegateway.com", "adyen.com", "js.checkout.com", "web.squarecdn.com", "js.mollie.com")
++
+ # Per kind: a JS probe that is truthy on a tab holding the form this kind fills.
+ _TAB_PROBES = {
+     "login": _deep_probe("input[type=password]"),
+-    "payment": _deep_probe("input[autocomplete^=cc-], [name*=card i], [placeholder*=card i], [name*=cvc i], [name*=cvv i]"),
++    # (PayPal's own buttons, which are on many a product's page, are frames of its as well.)
++    "payment": _deep_probe("input[autocomplete^=cc-], [name*=card i], [placeholder*=card i], [name*=cvc i], [name*=cvv i], "
++                           + ", ".join(f'iframe[src*="{host}/smart/card" i]' if host == "www.paypal.com" else
++                                       f'iframe[src*="{host}/" i]' for host in _PAYMENT_FRAMES)),
+     "address": _deep_probe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]"),
+ }
+ # Input.insertText types into whatever holds focus, and a frame on the page (another origin, its own
+@@ -415,6 +452,20 @@ def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str)
+     return _CheckedPage(normalize_origin(str(focused.get("url") or "")), focused.get("session_id"))
+ 
+ 
++def _open_checkout(task_id: str) -> Optional[_CheckedPage | dict[str, Any]]:
++    """The page a card for any site goes to: the tab browser_exec drives, or without one the only tab with a card
++    form. Card forms on several sites are a refusal, since any of the tabs could come first and the card would go
++    to a shop that isn't being paid. None: no such tab (the caller takes the current page)."""
++    supervisor = _ensure_supervisor(task_id) if _page_backend(task_id) is None else None
++    if supervisor is None:
++        return None
++    focused = supervisor.focus_page("", accept=_TAB_PROBES["payment"], sole=True)
++    if sites := focused.get("origins"):
++        return {"success": False, "error_type": "several_checkouts",
++                "error": f"Refused: checkouts are open on {', '.join(sites)}. Close those you are not paying on, then fill again."}
++    return _CheckedPage(normalize_origin(focused["url"]), focused["session_id"]) if focused.get("ok") else None
++
++
+ def _current_page_check(task_id: str) -> Optional[_CheckedPage]:
+     """The current page's origin, read on the channel current now (the plugin page, or the session the
+     supervisor holds) and returned with it. The read is pinned to that channel, so a reconnect or a
+@@ -457,20 +508,28 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
+     """The origin guard every fill of a stored secret (password, one-time code, card, address) passes
+     BEFORE the backend resolves any value: the checked page (origin + the session it was checked on)
+     when its origin is one of the item's saved origins, else the refusal to return. Manager items may
+-    bind several websites; matching is exact and nothing wildcard or parent-domain is inferred. The
++    bind several websites; matching is exact and nothing wildcard or parent-domain is inferred. A card for
++    any site takes the open checkout, as long as it is secure; the user is asked about its origin next. The
+     caller pins the checked session and hands the origin to ``build_fill_js``, which re-asserts it
+     inside the page immediately before the write (navigation between check and fill)."""
+     allowed = saved_origins(meta)
+-    if not allowed:
++    any_site = for_any_site(meta)
++    if not allowed and not any_site:
+         return {"success": False, "error_type": "no_origin",
+                 "error": f"Vault item {meta.id!r} has no bound origin; {meta.kind} items are filled only on "
+                          "the site they were saved for."}
+     # One call over every saved origin, so the tab browser_exec drives wins on whichever of them it is on.
+     origins = allowed[0] if len(allowed) == 1 else tuple(allowed)
+-    page = _focus_bound_origin(task_id, origins, probe_kind) or _current_page_check(task_id)
++    page = _open_checkout(task_id) if any_site else _focus_bound_origin(task_id, origins, probe_kind)
++    page = page or _current_page_check(task_id)
++    if isinstance(page, dict):
++        return page
+     if page is None:
+         return _unreadable_page_refusal(task_id, "Could not determine the current page origin. Navigate to the login page first.")
+-    if page.origin not in allowed:
++    if any_site and not secure_origin(page.origin):
++        return {"success": False, "error_type": "insecure_page",
++                "error": f"Refused: {page.origin} is not a secure (https) page. A card is only filled in on one."}
++    if not binds(meta, page.origin):
+         return {"success": False, "error_type": "origin_mismatch",
+                 "error": (f"Refused: current page origin ({page.origin}) does not match the vault item's bound "
+                           f"origin(s) ({', '.join(allowed)}). Vault fills only run on the exact origin(s) the "
+@@ -504,7 +563,9 @@ def browser_vault_list() -> str:
+             continue
+         for meta in metas:
+             entry = {"handle": meta.id, "backend": backend.name, "label": meta.label, "kind": meta.kind,
+-                     "origin": meta.origin, "available": meta.kind == "login" or bool(meta.origin)}
++                     "origin": meta.origin, "available": meta.kind == "login" or bool(meta.origin) or for_any_site(meta)}
++            if for_any_site(meta):
++                entry["any_site"] = True
+             if len(meta.allowed_origins) > 1:
+                 entry["allowed_origins"] = list(meta.allowed_origins)
+             if meta.has_otp or backend.needs_unlock:
+@@ -778,17 +839,17 @@ def browser_vault_fill(handle: str, task_id: Optional[str] = None, *, with_ident
+     page = _bound_page_origin(effective_task_id, meta, meta.kind)
+     if isinstance(page, dict):
+         return json.dumps(page)
+-    if meta.kind == "payment" and not _confirm_payment_fill(meta.label, page.origin):
+-        return json.dumps({"success": False, "error_type": "payment_declined",
+-                           "error": "The user did not confirm filling this payment card. Do not retry; ask them instead."})
++    if meta.kind == "payment" and (refusal := _ask_to_pay(effective_task_id, meta, page)) is not None:
++        return json.dumps(refusal)
+ 
+     with backend.fill_context(), _pinned_page_session(effective_task_id, page) as unpinned:
+         refusal = unpinned or snapshot_refusal(backend, handle, meta, page.origin)
+         if refusal is not None:
+             return json.dumps(refusal)
+         nonce = secrets.token_hex(8)  # binds this fill to THIS inspection's stamps
+-        with _stamps_removed(effective_task_id, nonce):
+-            return _fill_bound_page(backend, handle, meta, page.origin, effective_task_id, nonce, with_identifier)
++        frames = _card_frames(effective_task_id, page.origin)[1] if meta.kind == "payment" else ()
++        with _stamps_removed(effective_task_id, nonce, frames):
++            return _fill_bound_page(backend, handle, meta, page.origin, effective_task_id, nonce, with_identifier, frames)
+ 
+ 
+ def _identifier_fill(classified: list, raw_controls: list[dict[str, Any]],
+@@ -1142,6 +1203,114 @@ def _read_back(task_id: str, fills: list[dict[str, Any]], nonce: str, page_origi
+     return {"success": True, "landed": landed}
+ 
+ 
++def _ask_to_pay(task_id: str, meta: Any, page: _CheckedPage) -> Optional[dict[str, Any]]:
++    """Ask the user whether to pay with this card on this page: None once they said yes, else the refusal. They
++    are only asked where there is a card field to fill in, since a card for any site fits every page of a shop."""
++    nonce = secrets.token_hex(8)
++    with _pinned_page_session(task_id, page) as moved:
++        if moved is not None:
++            return moved
++        site, frames = _card_frames(task_id, page.origin)
++        with _stamps_removed(task_id, nonce, frames):
++            if not _is_card_form(_card_fields(task_id, nonce, (None, *frames))):
++                return _NO_CARD_FORM
++    if not _confirm_payment_fill(meta, page.origin, site):
++        return {"success": False, "error_type": "payment_declined",
++                "error": "The user did not confirm filling this payment card. Do not retry; ask them instead."}
++    return None
++
++
++_NO_CARD_FORM = {
++    "success": False,
++    "error": "No payment form fields were found on the current page: nothing asks for a card's number, expiry or code. "
++             "The form may still be loading, or be in a frame a saved card doesn't go into."}
++
++
++def _is_card_form(fields: list[ClassifiedLoginControl]) -> bool:
++    """Whether a card's own details are among them: its holder's name and postal code are asked for elsewhere too."""
++    return any(field.token in ("cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc") for field in fields)
++
++
++def _card_frames(task_id: str, page_origin: str) -> tuple[str, tuple[dict[str, Any], ...]]:
++    """The name the page's host is registered under, and the page's frames a card may go into: a payment
++    company's, or the site's own. What a frame is in has to be one of them as well, or an ad could bring along a
++    payment company's frame that pays the advertiser. Read on the pinned page; none without a CDP session."""
++    pin = _fill_pin.get()
++    supervisor = _ensure_supervisor(task_id) if pin is not None and pin.session else None
++    listed = supervisor.page_frames(session_id=pin.session) if supervisor is not None and pin is not None else []
++    if not listed or listed[0]["origin"] != page_origin:
++        return "", ()
++    page, trusted = listed[0], [listed[0]]
++    for frame in listed[1:]:
++        origin = frame["origin"]
++        host = origin.partition("://")[2]
++        known = origin == page_origin or secure_origin(origin) and (
++            frame["site"] == page["site"] != "" or any(f".{host}".endswith(f".{h}") for h in _PAYMENT_FRAMES))
++        # (A frame with no address of its own, about:blank, says "null" where the fill script checks for one.)
++        if known and frame["url"].startswith(f"{origin}/") and any(frame["parent_id"] == t["frame_id"] for t in trusted):
++            trusted.append(frame)
++    return page["site"], tuple(trusted[1:])
++
++
++# A page's controls and those of its frames are told apart in one list by their index: the nth frame's start here.
++_FRAME_SLOTS = 100_000
++
++
++def _card_fields(task_id: str, nonce: str, places: tuple[Optional[dict[str, Any]], ...], *,
++                 first: int = 0) -> list[ClassifiedLoginControl]:
++    """The card fields in ``places`` (frames of the page, None for the page itself), stamped under ``nonce``. A
++    payment company's frame for one field also has the others, out of sight and out of the keyboard's reach, for
++    the browser's own autofill. Those are left alone: each has a frame of its own, where it's the one people see."""
++    from agent.vault_login_classifier import LoginControl, build_inspection_js, classify_checkout_control
++
++    fields = []
++    for n, frame in enumerate(places, first):
++        with _in_frame(frame):
++            raw = _parse_json_result(_parse_json_result(_eval_js(task_id, build_inspection_js(nonce)).get("result")))
++        controls = [LoginControl.from_dict(r) for r in (raw if isinstance(raw, list) else [])
++                    if isinstance(r, dict) and (frame is None or r.get("reachable") is not False)]
++        fields += [replace(c, control=replace(c.control, index=n * _FRAME_SLOTS + c.control.index))
++                   for c in map(classify_checkout_control, controls) if c is not None]
++    return fields
++
++
++def _in_each_place(fills: list[dict[str, Any]], frames: tuple[dict[str, Any], ...], page_origin: str,
++                   act: Callable[[list[dict[str, Any]], str], dict[str, Any]]) -> dict[str, Any]:
++    """``act`` on the page, then in each of its ``frames``, with the ``fills`` that go there and the origin to
++    find there. The first refusal, or how many fields landed in all."""
++    places = [(frame, [{**f, "index": f["index"] - n * _FRAME_SLOTS} for f in fills if f["index"] // _FRAME_SLOTS == n])
++              for n, frame in enumerate((None, *frames))]
++    places = [(frame, here) for frame, here in places if here]
++    landed = 0
++    for frame, here in places:
++        with _in_frame(frame):
++            done = act(here, frame["origin"] if frame else page_origin)
++        if not done.get("success"):
++            if len(places) > 1:
++                done = {**done, "error": f"{done.get('error') or ''} That is one part of the form; the rest of the card "
++                                         "may be filled in."}
++            return done
++        landed += int(done.get("landed") or 0)
++    return {"success": True, "landed": landed}
++
++
++def _write_fields(task_id: str, fills: list[dict[str, Any]], origin: str, nonce: str,
++                  secret: dict[str, Any]) -> dict[str, Any]:
++    """Write ``fills`` into the page, or into the frame ``_in_frame`` names. There one by one, each given the focus
++    first: a payment company's field can start over as it gets the focus (PayPal's expiry does), and would lose what
++    was written in the same moment."""
++    from agent.vault_login_classifier import build_focus_js
++
++    if _fill_frame.get() is None:
++        return _js_write(task_id, fills, origin, nonce, secret)
++    for fill in fills:
++        _eval_js(task_id, build_focus_js([fill], nonce, expected_origin=origin))
++        written = _js_write(task_id, [fill], origin, nonce, secret)
++        if not written.get("success"):
++            return written
++    return {"success": True}
++
++
+ def _card_secrets(secret: dict[str, Any]) -> list[str]:
+     """What's secret of a card: its number, as saved and in the groups a checkout shows it in, and its
+     code (umbrel: patch-umbrel-card-values)."""
+@@ -1153,10 +1322,10 @@ def _card_secrets(secret: dict[str, Any]) -> list[str]:
+ 
+ 
+ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, effective_task_id: str,
+-                     nonce: str, with_identifier: bool = False) -> str:
++                     nonce: str, with_identifier: bool = False, frames: tuple[dict[str, Any], ...] = ()) -> str:
+     """Inspect the page (stamping under ``nonce``), resolve the item's secret and write it; runs inside
+     the backend's fill_context after the origin guard passed. ``with_identifier`` also writes the
+-    login's (non-secret) identifier."""
++    login's (non-secret) identifier. ``frames``: those of the page a card may go into as well."""
+     from agent.redact import register_vault_redaction_value
+     from agent.vault_login_classifier import (
+         ClassifiedLoginControl,
+@@ -1197,6 +1366,9 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+         result = classify(control)
+         if result is not None:
+             classified.append(result)
++    classified += _card_fields(effective_task_id, nonce, frames, first=1)
++    if meta.kind == "payment" and not _is_card_form(classified):
++        return json.dumps(_NO_CARD_FORM)
+     if not classified:
+         return json.dumps({"success": False, "error": f"No {meta.kind} form fields were found on the current page."})
+ 
+@@ -1251,11 +1423,13 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+         if not typed.get("ok"):
+             return json.dumps({k: v for k, v in typed.items() if k != "ok"})
+     else:
+-        written = _js_write(effective_task_id, fills, page_origin, nonce, secret)
++        written = _in_each_place(fills, frames, page_origin,
++                                 lambda here, origin: _write_fields(effective_task_id, here, origin, nonce, secret))
+         if not written.get("success"):
+             return json.dumps(written)
+ 
+-    checked = _read_back(effective_task_id, fills, nonce, page_origin)
++    checked = _in_each_place(fills, frames, page_origin,
++                             lambda here, origin: _read_back(effective_task_id, here, nonce, origin))
+     if not checked.get("success"):
+         return json.dumps(checked)
+     landed = int(checked["landed"])
+@@ -1270,6 +1444,10 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+         out["next"] = _login_next(meta, identifier_filled=bool(identifier_fill))
+     if meta.kind != "login":
+         out["fields"] = sorted(f["token"] for f in fills)  # which controls were targeted, never the values
++    if used := sorted({frames[f["index"] // _FRAME_SLOTS - 1]["origin"] for f in fills if f["index"] >= _FRAME_SLOTS}):
++        out["frames"] = used
++    if meta.kind == "payment" and backend.name == "local":
++        _note_card_use(handle, page_origin)
+     return json.dumps(out)
+ 
+ 
+@@ -1282,17 +1460,34 @@ def _login_next(meta: Any, *, identifier_filled: bool) -> str:
+             "this handle" + (" (a code will be generated automatically)." if meta.has_otp else "."))
+ 
+ 
+-def _confirm_payment_fill(label: str, origin: str) -> bool:
++def _confirm_payment_fill(meta: Any, origin: str, site: str) -> bool:
+     """Human confirmation before a card is written into a page: a prompt injection that reaches a checkout
+     must not be able to spend. Routes through the approval surface of the active session (gateway button
+-    round-trip or CLI panel); headless sessions cannot confirm and the fill is refused."""
++    round-trip or CLI panel); headless sessions cannot confirm and the fill is refused. The question names the
++    page's own origin and says when it's a site no card has gone to yet; an app gets the same as ``payment``."""
++    from agent.vault_store import get_vault_store
+     from approval.prompt import request_elicitation_consent
+ 
++    before = get_vault_store().used_before(origin)
++    payment = {"card": meta.label, "origin": origin, "site": site, "any_site": for_any_site(meta),
++               **({} if before is None else {"first_time": not before})}
+     return request_elicitation_consent(
+-        f"Fill payment card '{label}' on {origin}",
++        f"Fill payment card '{meta.label}' on {origin}",
+         "The agent wants to enter your saved card details into this checkout page. The card number and "
+-        "CVC never enter the conversation. Approve only if you intend to pay here.",
+-        surface="vault-payment", title="Confirm payment card fill?") == "accept"
++        "CVC never enter the conversation. "
++        + (f"No saved card has been used on {origin.partition('://')[2]} before. " if before is False else "")
++        + "Approve only if you intend to pay here.",
++        surface="vault-payment", title="Confirm payment card fill?", details={"payment": payment}) == "accept"
++
++
++def _note_card_use(handle: str, origin: str) -> None:
++    """Keep where a card was filled in, for the next question and for the user to look back on."""
++    from agent.vault_store import get_vault_store
++
++    try:
++        get_vault_store().record_use(handle, origin)
++    except Exception as exc:  # health: allow BLE001 -- the card is in the page by now, noted or not
++        logger.debug("vault fill: the card's use could not be noted (%s)", exc)
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -1307,7 +1502,7 @@ BROWSER_VAULT_SCHEMA: dict[str, Any] = {
+         "Actions: list (call first: saved logins/cards/addresses as handles; locked password managers appear "
+         "under `locked`); fill (handle: a login writes the identifier and the password, card fields after the "
+         "user confirms, address fields; refused unless the page "
+-        "origin matches the item); save_login (nothing saved for this site: the user enters it in a masked prompt, "
++        "origin matches the item, or the item is a card with any_site and the page is https); save_login (nothing saved for this site: the user enters it in a masked prompt, "
+         "Hermes saves and fills it); enter_code (a one-time/2FA code after the password: generated from a saved "
+         "authenticator key or asked of the user; no_code_field means approve on their device); unlock (backend: "
+         "ask the user to unlock 1Password/Bitwarden). Never type, ask for or repeat a password, card number, CVC "
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+index 95caa9c11..99de15075 100644
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -7,7 +7,7 @@ from typing import Literal
+ from pydantic import Field, RootModel
+ 
+ from .base import JsonValue, Params, Result
+-from .common import ApprovalJob, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
++from .common import ApprovalJob, ApprovalPayment, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
+ from .connectors_operation import ConnectionRequestPayload
+ from .sessions import OpenRequestEntry, TodoState
+ from .canonical import (AdmissionStatus, CanonicalClientLabel, CanonicalSessionRef, PromptResponseResult,
+@@ -136,6 +136,7 @@ class CanonicalPendingPrompt(Result):
+     edit: dict[str, JsonValue] | None = None
+     # A batched schedule card's jobs ({index, name, summary}); ``include`` on the answer names those kept.
+     jobs: list[ApprovalJob] | None = None
++    payment: ApprovalPayment | None = None
+     question: str | None = None
+     multi_select: bool | None = None
+     # Local viewer turns: the seconds the gateway waits before it gives up on this prompt.
+diff --git a/tui_gateway/contracts/common.py b/tui_gateway/contracts/common.py
+index 3e4e1e443..b69b59245 100644
+--- a/tui_gateway/contracts/common.py
++++ b/tui_gateway/contracts/common.py
+@@ -261,6 +261,18 @@ class ApprovalJob(Result):
+     summary: str = ""
+ 
+ 
++class ApprovalPayment(Result):
++    """A saved card the agent wants to fill in: its label, the page's origin, the name its host is registered
++    under, whether the card is for any site, and whether no card has gone there yet (left out where that
++    isn't known, on a site the user saved a card for)."""
++
++    card: str
++    origin: str
++    site: str = ""
++    any_site: bool = False
++    first_time: bool | None = None
++
++
+ class ApprovalBoundaryMounts(OpenModel):
+     """What the command's backend can see on disk: ``host``/``device`` (everything there), ``listed``
+     (``paths``: container-side targets only) or ``unknown``."""
+@@ -309,6 +321,7 @@ class PendingApproval(OpenModel):
+     tool_name: str | None = None
+     kind: str | None = None  # ApprovalKind value; absent = command
+     jobs: list[ApprovalJob] | None = None  # a batched schedule card's jobs
++    payment: ApprovalPayment | None = None
+     runs_on: str | None = None  # the terminal backend it runs under; ``device`` = the user's own computer
+     boundary: ApprovalBoundary | None = None  # approval/boundary.py facts for that backend
+     why: str | None = None
+diff --git a/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py b/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
+index 6f7c0f583..a31682c60 100644
+--- a/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
++++ b/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
+@@ -468,6 +468,13 @@ class VaultKind(WireEnum):
+     address = "address"
+ 
+ 
++class VaultUse(Result):
++    """A site a card was filled in on, and when (ISO)."""
++
++    origin: str
++    at: str = ""
++
++
+ class VaultItem(Result):
+     """Metadata-only view (``VaultItemMeta.to_dict`` + ``backend``); never a secret."""
+ 
+@@ -481,11 +488,14 @@ class VaultItem(Result):
+     has_otp: bool | None = None
+     allowed_origins: list[str] | None = None
+     revision: int | None = None
++    any_site: bool | None = None  # a card for any site: ``origin`` is null
++    used_on: list[VaultUse] | None = None  # a card's sites, the latest first
+     backend: str
+ 
+ 
+ class VaultListResult(Result):
+     items: list[VaultItem] = Field(default_factory=list)
++    features: list[str] = Field(default_factory=list)  # ``any_site``: a card can be for any site
+ 
+ 
+ method("vault.list", params=ProfileParams, result=VaultListResult,
+@@ -578,6 +588,7 @@ class VaultAddParams(ProfileParams):
+     kind: VaultKind | None = None
+     label: str | None = None
+     origin: str | None = None
++    any_site: bool | None = None  # a card for any site, in place of ``origin``
+     secret: dict[str, JsonValue] | None = None
+ 
+ 
+@@ -600,6 +611,7 @@ class VaultUpdateParams(ProfileParams):
+     expected_revision: int | None = None
+     label: str | None = None
+     origin: str | None = None
++    any_site: bool | None = None  # true: a card for any site; an ``origin`` makes it for that one again
+     secret: dict[str, JsonValue] | None = None
+ 
+ 
+diff --git a/tui_gateway/contracts/server_requests.py b/tui_gateway/contracts/server_requests.py
+index 71be88b40..5091a91e1 100644
+--- a/tui_gateway/contracts/server_requests.py
++++ b/tui_gateway/contracts/server_requests.py
+@@ -14,7 +14,7 @@ from pydantic import Field, model_validator
+ from tools.tour_presets import TourPreset
+ 
+ from .base import JsonValue, Params, Payload, Result, WireEnum
+-from .common import ApprovalBoundary, ApprovalJob, RuleProposal
++from .common import ApprovalBoundary, ApprovalJob, ApprovalPayment, RuleProposal
+ from .registry import event, server_request
+ 
+ 
+@@ -239,6 +239,7 @@ class ApprovalRequestParams(ServerRequestParams):
+     host: str | None = None
+     label: str | None = None
+     risk: str | None = None
++    payment: ApprovalPayment | None = None
+     jobs: list[ApprovalJob] | None = None
+     # The terminal backend a command or script will run under (``local``, ``ssh``, ``docker``, a plugin
+     # backend's name...); ``device`` is the user's own computer, reached through the Desktop app, outside
+diff --git a/tui_gateway/methods_vault.py b/tui_gateway/methods_vault.py
+index df7520d74..e25d305b8 100644
+--- a/tui_gateway/methods_vault.py
++++ b/tui_gateway/methods_vault.py
+@@ -6,12 +6,13 @@ JSON-RPC channel every other Settings surface uses. Contracts:
+ 
+ - ``vault.list``   → metadata only ({id, kind, label, origin, created_at,
+   and for logins identifier/identifier_type — identifiers are visible
+-  metadata by design}); passwords NEVER appear in any response.
++  metadata by design}, for a card any_site and used_on); passwords NEVER appear in any response.
++  ``features`` says what this vault can do: ``any_site``, a card for any site.
+ - ``vault.add``    → validates via ``VaultStore.add_item``; the secret
+   payload arrives over the local RPC channel, goes straight into the
+   encrypted store, and is never logged. Error strings are defensively
+   scrubbed with ``scrub_secret_from_text`` before they leave the handler.
+-- ``vault.update`` → edits a LOCAL item in place: ``label?``, ``origin?`` and a partial ``secret?``
++- ``vault.update`` → edits a LOCAL item in place: ``label?``, ``origin?``, ``any_site?`` and a partial ``secret?``
+   (a field left out keeps its stored value, so a blank password keeps the saved one). Same
+   validation and error scrubbing as ``vault.add``; the result is ``{id}`` only.
+ - ``vault.remove`` → {removed: bool}.
+@@ -63,7 +64,7 @@ def _(rid, params: dict) -> dict:
+                 # A manager can reject an expired session during the read. Keep other sources visible.
+                 continue
+             items.extend({**meta.to_dict(), "backend": backend.name} for meta in metadata)
+-        return _ok(rid, {"items": items})
++        return _ok(rid, {"items": items, "features": ["any_site"]})
+     except Exception as e:
+         return _err(rid, 5095, str(e))
+ 
+@@ -150,7 +151,7 @@ def _(rid, params: dict) -> dict:
+ def _(rid, params: dict) -> dict:
+     """Add a vault item. ``secret`` values go straight into the encrypted store.
+ 
+-    Params: ``kind`` (login|payment|address), ``label``, ``origin?``,
++    Params: ``kind`` (login|payment|address), ``label``, ``origin?``, ``any_site?``,
+     ``secret`` (dict). Result: ``{id}`` — metadata only. Exception text is
+     scrubbed of secret values before it can reach a response or a log line.
+     """
+@@ -168,6 +169,7 @@ def _(rid, params: dict) -> dict:
+             kind=str(params.get("kind") or ""),
+             label=str(params.get("label") or ""),
+             origin=(str(params.get("origin")) if params.get("origin") else None),
++            any_site=params.get("any_site") is True,
+             secret=secret,
+         )
+         return _ok(rid, {"id": meta.id})
+@@ -183,7 +185,7 @@ def _(rid, params: dict) -> dict:
+ def _(rid, params: dict) -> dict:
+     """Edit a local vault item. ``secret`` is partial: a field left out keeps its stored value.
+ 
+-    Params: ``id``, ``expected_revision?``, ``label?``, ``origin?``, ``secret?`` (dict). ``kind`` is fixed at creation.
++    Params: ``id``, ``expected_revision?``, ``label?``, ``origin?``, ``any_site?``, ``secret?`` (dict). ``kind`` is fixed at creation.
+     Result: ``{id}`` — metadata only. Exception text is scrubbed of secret values.
+     """
+     from agent.vault_store import VaultError, VaultRevisionConflict, get_vault_store, scrub_secret_from_text
+@@ -201,6 +203,7 @@ def _(rid, params: dict) -> dict:
+             expected_revision=params.get("expected_revision"),
+             label=(str(params["label"]) if params.get("label") is not None else None),
+             origin=(str(params["origin"]) if params.get("origin") is not None else None),
++            any_site=(params["any_site"] is True if params.get("any_site") is not None else None),
+             secret=secret,
+         )
+         return _ok(rid, {"id": meta.id})  # ty: ignore[unresolved-reference]  # rebound onto server.py globals

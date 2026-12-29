@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -136,6 +136,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-export-vault-values.py && rm 
 # in, the card's month, year and name were blanked out of all the agent read and said ("12:30" lost its "12").
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/120655.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-card-values.py && rm /app/patch-umbrel-card-values.py
+# Let a saved card be for any website, asked about before each use, and fill it in where a shop has its
+# card fields in a payment company's frame. A card was for one website, the exact one it was saved for.
+# Drop it once upstream has such cards: https://github.com/NousResearch/hermes-agent/pull/146282 (see the file).
+RUN git -C /opt/hermes apply /app/patch-umbrel-any-site-cards.patch && rm /app/patch-umbrel-any-site-cards.patch
 # Turn away a nudge that comes after the reply's last word, so it's asked next: taken in then, it
 # went unanswered until the person sent something else.
 # Drop it once upstream no longer holds a nudge that arrives as a reply ends.
