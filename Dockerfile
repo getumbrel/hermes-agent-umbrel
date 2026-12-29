@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -168,6 +168,11 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-openai-speech.py && rm /app/p
 # searching with no key of its own was handed those links as they are. Drop it once the ddgs that Hermes
 # pins leaves Brave out or can read its links (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-search-links.py && rm /app/patch-umbrel-search-links.py
+# Keep Hermes from waiting for itself: when a chat's first reply had failed, the clean-up of the thread that
+# would have named the chat could wait for a lock its own thread held. Every chat of every agent then stood
+# still until Hermes was restarted. Upstream's own fix, before its release.
+# Drop it once a release has https://github.com/NousResearch/hermes-agent/pull/177822.
+RUN git -C /opt/hermes apply /app/patch-umbrel-store-lock.patch && rm /app/patch-umbrel-store-lock.patch
 RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser
 

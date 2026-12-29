@@ -166,6 +166,14 @@ Hermes stops a step by its thread: it notes the thread's number, and the step ch
 
 It's carried until upstream Hermes keeps a stop with its thread: check its release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_thread_interrupts.py`, and Murmur's contract suite checks it end to end on this image (`test/contract/routines.contract.ts`, "a routine removed while it runs").
 
+## A freeze of every chat
+
+Hermes names a chat on a thread of its own, which keeps the agent's store open until the name is written. With a model at home (a local model, Ollama, or any address of your own) that thread waits until the reply is over, and a first reply that fails can leave it behind, never started. Once Hermes lets go of that chat, say because it's deleted, Python's garbage collector finds the thread and gives its hold on the store back, right in the middle of whatever Hermes is doing. If that was opening a store, as for a chat with another agent, Hermes waited for a lock it held itself: from then on every chat of every agent stood still, and no agent could be added, until Hermes was restarted. It takes bad luck within a few milliseconds, so it's rare.
+
+`patch-umbrel-store-lock.patch` carries upstream's own fix ([hermes-agent#177822](https://github.com/NousResearch/hermes-agent/pull/177822)), fitted to 1.1.1: the collector only notes the hold down, and a thread that holds no lock gives it back.
+
+It's carried until a Hermes release has it (1.1.2 doesn't): check the release notes on every Hermes bump. The image build stops at the patch once Hermes has the fix, or if the code around it moves. Its tests are in `tests/test_umbrel_store_lock.py`.
+
 ## A wake in a long chat
 
 Hermes writes some messages in the person's place, to start a turn of its own: helpers it sent off are back, a command it left running has finished. It marks each one, so every app draws it as what it is. When Hermes 1.0 summarized a long chat, it could lose that mark two ways:
