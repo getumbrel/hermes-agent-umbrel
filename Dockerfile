@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-local-delete.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -63,6 +63,9 @@ COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
 # then keeps that browser closed in every later container: clear a stale one at start.
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/147739.
 COPY umbrel-browser-cont-init.sh /etc/cont-init.d/45-umbrel-browser
+# Clear what local models that are gone left on disk, from before a delete took it along.
+# Drop it together with patch-umbrel-local-delete.py.
+COPY umbrel-local-models-cont-init.sh /etc/cont-init.d/46-umbrel-local-models
 # Skills are templates naming the Umbrel app ({{UMBREL_APP_NAME}}). Render the
 # default "Hermes Agent" copy now; cont-init re-renders it for UMBREL_APP_NAME.
 COPY umbrel-context/skills /app/umbrel-context-template/skills
@@ -116,6 +119,10 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-window.py && rm /app/pa
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-reuse.py && rm /app/patch-umbrel-local-reuse.py
 # Keep the projector in RAM when weights spill and stop retrying loads that exhaust graphics memory.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-load.py && rm /app/patch-umbrel-local-load.py
+# Delete all of a local model: Hermes left the projector or MTP head it had fetched with one, up to
+# 1.4 GB, and what the model had read of a chat stayed as well.
+# Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/180186 (see the file).
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-delete.py && rm /app/patch-umbrel-local-delete.py
 # Keep each GPU job on Intel's integrated graphics under the 20 s its driver allows: past that the
 # job is cut off and the model reads garbage ("!#!#!#") once a prompt is a few thousand tokens long.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-intel-graphics.py && rm /app/patch-umbrel-intel-graphics.py
@@ -174,7 +181,7 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-search-links.py && rm /app/pa
 # Drop it once a release has https://github.com/NousResearch/hermes-agent/pull/177822.
 RUN git -C /opt/hermes apply /app/patch-umbrel-store-lock.patch && rm /app/patch-umbrel-store-lock.patch
 RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
-    /etc/cont-init.d/45-umbrel-browser
+    /etc/cont-init.d/45-umbrel-browser /etc/cont-init.d/46-umbrel-local-models
 
 # Umbrel runs the upstream hermes user as UID/GID 1000. Bake that identity into
 # the image, but keep the upstream /opt/hermes install tree root-owned and
