@@ -58,7 +58,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-gpu-jobs.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-search-links.py /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-gpu-jobs.py patch-umbrel-head-start.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-search-links.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -96,6 +96,11 @@ COPY umbrel-context/plugins/murmur-screen /opt/hermes/plugins/murmur-screen
 # signs a browser in by itself. Every sign-in ends after 30 days, or when that login is turned off
 # and on again. Inert unless the app sets HERMES_UMBREL_SIGNIN=1.
 COPY umbrel-context/plugins/umbrel-signin /opt/hermes/plugins/umbrel-signin
+# What every chat starts with, read once and kept, for local models that read slowly (see
+# patch-umbrel-head-start.py below): the code, and a bundled backend plugin that reads it for an
+# agent before anyone asks, and tells Murmur how far along that is.
+COPY umbrel-head-start.py /opt/hermes/hermes_cli/local_runtime/head_start.py
+COPY umbrel-context/plugins/umbrel-head-start /opt/hermes/plugins/umbrel-head-start
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-update-message.py && rm /app/patch-umbrel-update-message.py
 # The Webapp as the Hermes Agent app's face: no sign out (umbrelOS's login is the sign-in), no
 # microphone buttons where the browser has no microphone, no false remote-display notice, and
@@ -138,6 +143,12 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-delete.py && rm /app/pa
 # Drop both once upstream bounds how long a job takes (see the file).
 ENV GGML_VK_MAX_NODES_PER_SUBMIT=16
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-gpu-jobs.py && rm /app/patch-umbrel-gpu-jobs.py
+# Read what every chat with an agent starts with (its tools and instructions, 10 minutes of reading
+# on an Intel N150) once, and keep it on disk: a new chat starts from it, also after a restart, on
+# another day, or with something new remembered. Chats take turns while one is being read.
+# Drop it once upstream keeps it, or llama.cpp does (see the file). It goes after the patches above,
+# whose code it changes.
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-head-start.py && rm /app/patch-umbrel-head-start.py
 # Run local models on CUDA on GTX 16 and RTX 20 cards: x64 Linux installs llama.cpp's CUDA 12.8
 # build, which their driver can load (umbrelOS's supports CUDA 13.2), where the 13.5 build Hermes pins
 # needs a 13.5 driver for them and Hermes fell back to the integrated graphics or the CPU.

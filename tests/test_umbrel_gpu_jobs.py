@@ -224,11 +224,14 @@ class GpuJobs(unittest.TestCase):
         for gpu, changes in (("nvidia", {}), ("apple_silicon", {}), ("none", {}),
                              # A discrete Intel card has its own memory, and is far quicker per job.
                              ("intel", {"uma": False, "gpu_name": "Intel(R) Arc(tm) B580 Graphics"}),
-                             ("nvidia", {"uma": False, "gpu_name": "NVIDIA GeForce RTX 4070"}),
-                             # Here the model runs on the processor.
-                             ("amd", {"cpu_engine": True}), ("intel", {"cpu_engine": True})):
+                             ("nvidia", {"uma": False, "gpu_name": "NVIDIA GeForce RTX 4070"})):
             with self.subTest(gpu=gpu, **changes):
                 self.assertEqual(self.reads(replace(self.machine(gpu, VEGA_8), **changes)), (262144, 2048))
+
+    def test_a_model_on_the_processor_keeps_its_window(self):
+        for gpu in ("amd", "intel"):
+            # It reads 128 tokens at once for another reason: see patch-umbrel-head-start.py.
+            self.assertEqual(self.reads(replace(self.machine(gpu, VEGA_8), cpu_engine=True)), (262144, 128))
 
     def test_the_engine_packs_few_operations_into_a_job(self):
         from hermes_cli.local_runtime.processes import server_child_env

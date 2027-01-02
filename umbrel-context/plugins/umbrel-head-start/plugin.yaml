@@ -1,0 +1,6 @@
+name: umbrel-head-start
+version: 1.0.0
+description: Has a model on this machine read what an agent's new chats start with while nobody is waiting, so the first reply doesn't.
+author: Umbrel
+# Bundled backends load by themselves for every agent.
+kind: backend

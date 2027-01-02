@@ -178,12 +178,33 @@ Given more time, an AMD chip reads more at once, up to what upstream has it read
 
 It's carried until Hermes or llama.cpp keeps its jobs short itself: check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. What was measured on each chip is in the file, and its tests are in `tests/test_umbrel_gpu_jobs.py`.
 
+## What every chat with a local model starts with
+
+Before the person's first word, a model reads what every chat with that agent starts with: its tools and its instructions, about 9,000 tokens. A graphics card takes a second or two. On an Intel N150's graphics, Qwen3.5 4B took 10 minutes and 42 seconds to start answering a first "hi", and it wasn't once. llama.cpp goes on from what it has read only as far as the next request is the same to the letter, and a model like Qwen3.5 only from a place where its reading stopped. Another day, something the agent had remembered, a restart or a long chat in between, and the next new chat waited as long again.
+
+`patch-umbrel-head-start.py`, with `umbrel-head-start.py` (`hermes_cli/local_runtime/head_start.py` in the image), has the model read that start once and keeps it. On the same N150 a new chat is then read in 4 seconds, and in 12 on another day or after a restart:
+
+- It's read in stretches that end where chats may come to differ: after the agent's tools, after its skills, at the day, and where it ends. So on a new day, or once the agent has remembered something, a new chat reads only the end again.
+- It's kept in a file in `/opt/data/runtimes/llamacpp/slots`, beside what `patch-umbrel-local-reuse.py` keeps there, about 640 MB with Qwen3.5 4B: one for each agent, each place it chats in and each folder it works in, four at most for a model, and none with less than 5 GB of disk free. The files go with the model, and with the agent.
+- Stop keeps what was read so far, and the next chat goes on from there.
+- Requests take turns while the model is given something back. Before, a second chat could write over what the first was reading.
+- A machine that reads the start in under 10 seconds keeps nothing and does nothing differently.
+
+The bundled `umbrel-head-start` plugin does the same reading while nobody waits: when an app asks for it, as Murmur does once it has set a model up, and otherwise two minutes after the last request, if an update or a chat changed what the next one starts with. A message that comes in meanwhile goes first, and the chat the model held is put back, unless it's a new chat that needs that very start: then it waits for the rest of it. What an app asked for outlives a restart of Hermes. Two calls tell a client about it, for the agent they're made to:
+
+- `plugin.umbrel-head-start.begin` reads ahead as soon as the model is free. If the agent has changed since a reading began, it goes on with how the agent starts a chat now.
+- `plugin.umbrel-head-start.status` says how it's going: `waiting`, `reading` with its `steps` (each percent it got to, and how many seconds ago), `ready`, or `off` when the agent's model isn't on this machine.
+
+The patch also has llama.cpp read in batches of 128 tokens on a CPU, and on graphics that read in small steps anyway. It stops, and says how far it is, only between batches, and at 20 tokens a second Hermes's 2,048 took 100 seconds. Reading is about as fast: on the N150, 21.7 tokens a second on the graphics (21.9 before) and 16.1 on the CPU (16.2).
+
+It's carried until Hermes or llama.cpp keeps what chats start with: check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_head_start.py`, on a stand-in for llama.cpp that keeps and forgets by the same rules.
+
 ## A local model that's deleted
 
 Hermes deletes a model's own file and leaves what came to the disk with it. No app shows that, or can remove it:
 
 - **What Hermes fetched for it.** Since 1.0.8 a model from outside Hermes's catalog comes with its vision projector, which it sees pictures through, or its MTP head, which makes it quicker: 672 MB for Qwen3.5 4B, 1.4 GB for Qwen3.8 27B. Hermes leaves them on purpose, since such a file can be the person's own. But it names the ones it fetched after their model, so they can be told apart.
-- **What it had read.** `patch-umbrel-local-reuse.py` keeps that on disk while the model is out of memory: a few hundred MB, with the words of a chat in it.
+- **What it had read.** `patch-umbrel-local-reuse.py` keeps that on disk while the model is out of memory: a few hundred MB, with the words of a chat in it. `patch-umbrel-head-start.py` keeps what chats start with.
 
 `patch-umbrel-local-delete.py` deletes both with the model. What another model here uses stays (Hermes lets one size of a model see through another's projector), and so does every file of the person's own. At start, `/etc/cont-init.d/46-umbrel-local-models` clears what earlier deletes left, by the same rules.
 
