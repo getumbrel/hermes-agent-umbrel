@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-local-delete.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -119,6 +119,11 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-window.py && rm /app/pa
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-reuse.py && rm /app/patch-umbrel-local-reuse.py
 # Keep the projector in RAM when weights spill and stop retrying loads that exhaust graphics memory.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-load.py && rm /app/patch-umbrel-local-load.py
+# Load models through mmap on the Vulkan build (AMD and Intel graphics). Hermes asks for direct I/O,
+# which Linux refuses there, and on ZFS llama.cpp then reads past its buffer: a model didn't load on
+# AMD's graphics, and loaded with parts of it damaged on Intel's.
+# Drop it once llama.cpp stays inside its buffer or upstream stops asking for it (see the file).
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-load-mode.py && rm /app/patch-umbrel-load-mode.py
 # Delete all of a local model: Hermes left the projector or MTP head it had fetched with one, up to
 # 1.4 GB, and what the model had read of a chat stayed as well.
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/180186 (see the file).
