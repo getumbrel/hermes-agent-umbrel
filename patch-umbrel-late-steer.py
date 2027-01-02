@@ -8,13 +8,15 @@ then still has its wrap-up to do (memory, hooks), from a fraction of a second to
 running all that time, so a steer in that window is accepted (`queued`) into a buffer that nothing
 drains until the next message: the person's words go unanswered until they send something else,
 and are then answered after it. Hermes 0.23 turned such a steer away (`rejected`), which every
-client sends as the next message.
+client sends as the next message. Since 1.1.3 the gateway does so too once the turn has returned
+(gateway/session_worker_return.py), but not before, while it wraps up.
 
 Three changes, one idea: once the finalizer has drained, the turn takes no more steers.
 
 1. agent/interrupt_control.py: `_drain_leftover_steer` closes the agent to ticketless steers, and
-   `steer()` answers False while it is closed (the callers' "rejected": send it as the next message).
-   Ticketed steers (the gateway handing over a queued message) are kept as upstream keeps them.
+   while it is closed `_buffer_steer` keeps none: `steer()` and `redirect()` answer False (the
+   callers' "rejected": send it as the next message). Ticketed steers (the gateway handing over a
+   queued message) are kept as upstream keeps them.
 2. agent/interrupt_control.py: each turn opens it as it starts (`begin_turn_steering`).
 3. gateway/session_authority.py: so does a turn adopting its agent, before it hands that agent the
    steers it held for it (they'd be lost otherwise: the agent is the last turn's, still closed).
@@ -34,17 +36,38 @@ INTERRUPT_PATH = Path(os.environ.get("HERMES_INTERRUPT_CONTROL_PATH", "/opt/herm
 AUTHORITY_PATH = Path(os.environ.get("HERMES_SESSION_AUTHORITY_PATH", "/opt/hermes/gateway/session_authority.py"))
 
 # 1. Closed once the finalizer drains, open again for the next turn.
-STEER_APPEND = """        cleaned = text.strip()
-        with _ic_lock(self, "_pending_steer_lock"):
-            _set_steer_parts(self, _steer_parts(self) + [SteerPart(ticket, cleaned, voice, submission)])
+STEER = """        self._buffer_steer(SteerPart(ticket, text.strip(), voice, submission))
+        return True
+
+    def _buffer_steer(self, part: SteerPart, *, yields: bool = False) -> None:
 """
-STEER_APPEND_UNLESS_CLOSED = """        cleaned = text.strip()
-        with _ic_lock(self, "_pending_steer_lock"):
+STEER_ANSWERS = """        return self._buffer_steer(SteerPart(ticket, text.strip(), voice, submission))
+
+    def _buffer_steer(self, part: SteerPart, *, yields: bool = False) -> bool:
+"""
+STEER_APPEND = """        with _ic_lock(self, "_pending_steer_lock"):
+            _set_steer_parts(self, _steer_parts(self) + [part])
+"""
+STEER_APPEND_UNLESS_CLOSED = """        with _ic_lock(self, "_pending_steer_lock"):
             # After the finalizer's drain, nothing takes a steer in this turn: turned away, it's sent
             # as the next message rather than held until one comes (umbrel: patch-umbrel-late-steer).
-            if ticket is None and vars(self).get("_steer_closed"):
+            if part.ticket is None and vars(self).get("_steer_closed"):
                 return False
-            _set_steer_parts(self, _steer_parts(self) + [SteerPart(ticket, cleaned, voice, submission)])
+            _set_steer_parts(self, _steer_parts(self) + [part])
+"""
+STEER_KEPT = """        # The turn no longer ran on its own (first-task-done detection reads this off the result).
+        self._turn_user_intervened = True
+
+    def redirect("""
+STEER_KEPT_ANSWERS = """        # The turn no longer ran on its own (first-task-done detection reads this off the result).
+        self._turn_user_intervened = True
+        return True
+
+    def redirect("""
+REDIRECT = """            self._buffer_steer(SteerPart(ticket, cleaned, voice, submission), yields=True)
+"""
+REDIRECT_ANSWERS = """            if not self._buffer_steer(SteerPart(ticket, cleaned, voice, submission), yields=True):
+                return False
 """
 LEFTOVER_DRAIN = """        with _ic_lock(self, "_pending_steer_lock"):
             parts = _steer_parts(self)
@@ -87,7 +110,10 @@ def replace_once(text: str, old: str, new: str, what: str) -> str:
 
 def main() -> None:
     text = INTERRUPT_PATH.read_text(encoding="utf-8")
+    text = replace_once(text, STEER, STEER_ANSWERS, "steer")
     text = replace_once(text, STEER_APPEND, STEER_APPEND_UNLESS_CLOSED, "steer buffer append")
+    text = replace_once(text, STEER_KEPT, STEER_KEPT_ANSWERS, "steer buffer end")
+    text = replace_once(text, REDIRECT, REDIRECT_ANSWERS, "redirect into the steer buffer")
     text = replace_once(text, LEFTOVER_DRAIN, LEFTOVER_DRAIN_CLOSES, "finalizer leftover steer drain")
     text = replace_once(text, TURN_START, TURN_START_REOPENS, "turn start")
     INTERRUPT_PATH.write_text(text, encoding="utf-8")

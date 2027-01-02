@@ -3,7 +3,8 @@
 
 Hermes serves the bundle as this image leaves it (HERMES_WEBAPP_DIST), so the changes are made
 once, here. Each one fails the build when what it relies on is gone, so it can't quietly stop
-working with a new Hermes.
+working with a new Hermes. Browsers are sent the copies Hermes's build compressed beside each
+script, not the script itself, so a changed script's copies are made again, with Hermes's own step.
 
 - Sign out is hidden: umbrelOS's login is the sign-in, so signing out of Hermes led to a sign-in
   screen with nothing to sign in with, until any reload signed back in.
@@ -19,6 +20,9 @@ working with a new Hermes.
 
 from pathlib import Path
 import os
+import shutil
+import subprocess
+import tempfile
 
 DIST = Path(os.environ.get("HERMES_WEBAPP_DIST", "/opt/hermes/apps/desktop/dist-webapp"))
 # The sentence patch-umbrel-update-message.py gives the server and the command line.
@@ -61,6 +65,21 @@ SWAPS = (
     ),
 )
 
+COMPRESS = (
+    'import { precompress } from "/opt/hermes/scripts/build/frontend-common.mjs";'
+    " await precompress(process.argv[1])"
+)
+
+
+def compress(scripts: list[Path]) -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        for path in scripts:
+            shutil.copy(path, folder)
+        subprocess.run(["node", "--input-type=module", "-e", COMPRESS, folder], check=True)
+        for path in scripts:
+            for copy in path.parent.glob(f"{path.name}.*"):
+                shutil.copyfile(Path(folder, copy.name), copy)
+
 
 def main() -> None:
     index = DIST / "index.html"
@@ -75,6 +94,7 @@ def main() -> None:
     for hook in HOOKS:
         if not any(hook in text for text in scripts.values()):
             raise RuntimeError(f"The Webapp no longer writes {hook}: update patch-umbrel-webapp-page.py")
+    changed = []
     for old, new in SWAPS:
         found = [(path, text.count(old)) for path, text in scripts.items() if old in text]
         if sum(count for _, count in found) != 1:
@@ -82,6 +102,8 @@ def main() -> None:
         path = found[0][0]
         scripts[path] = scripts[path].replace(old, new)
         path.write_text(scripts[path], encoding="utf-8")
+        changed.append(path)
+    compress(changed)
 
 
 if __name__ == "__main__":

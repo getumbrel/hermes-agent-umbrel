@@ -32,32 +32,31 @@ On a Hermes bump, a failed apply here ("patch does not apply") is the signal to 
 changed or fixed this. Check its release notes even when this applies cleanly.
 
 diff --git a/agent/managed_worker.py b/agent/managed_worker.py
-index bd37492db..d75f15c1c 100644
+index 401761c4c..bd2e17eb5 100644
 --- a/agent/managed_worker.py
 +++ b/agent/managed_worker.py
-@@ -188,7 +188,8 @@ ACTIVITY_FRAME = {'type': 'activity'}
- # one set, so a field the gate adds (``runs_on``, ``boundary``, ``why``, the connector ``effect``) is never
+@@ -206,7 +206,7 @@ ACTIVITY_FRAME = {'type': 'activity'}
  # stripped on one side and refused on the other.
  APPROVAL_FRAME_FIELDS = frozenset({'request_id', 'command', 'description', 'allow_session', 'allow_permanent',
--                                   'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect', 'kind', 'jobs'})
-+                                   'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect', 'kind', 'jobs',
-+                                   'payment'})
+                                    'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect', 'kind', 'jobs',
+-                                   'optional', 'file_diff', 'shell_masked', 'title'})
++                                   'optional', 'file_diff', 'shell_masked', 'title', 'payment'})
  
  
  def activity_interval(wedge_timeout):
 diff --git a/agent/vault_login_classifier.py b/agent/vault_login_classifier.py
-index fd21920b2..de9165071 100644
+index 72b6e6b16..5e04245e3 100644
 --- a/agent/vault_login_classifier.py
 +++ b/agent/vault_login_classifier.py
-@@ -299,6 +299,7 @@ _LOGIN_CONTROL_INSPECTION_JS_TEMPLATE = """(() => {
-       ].join(" "),
-       name: [element.name, element.id].join(" "),
+@@ -387,6 +387,7 @@ _LOGIN_CONTROL_INSPECTION_JS_TEMPLATE = """(() => {
+       // Each attribute on its own: the last word of one must not qualify the first word of the next.
+       texts: [element.name, element.id, ...labelTexts].filter((t) => typeof t === "string" && t),
        type: element.tagName === "SELECT" ? "select" : (element.type || ""),
 +      reachable: element.tabIndex >= 0,
      }];
    });
    return JSON.stringify(out);
-@@ -602,6 +603,8 @@ __OPTION_MATCH__
+@@ -690,6 +691,8 @@ __OPTION_MATCH__
    const holds = (f, shown) => {
      const want = String(f.value);
      if (shown === want) return true;
@@ -67,7 +66,7 @@ index fd21920b2..de9165071 100644
      return Boolean(same) && digitsAndSeparators(want) && digitsAndSeparators(shown) && same(want, shown);
    };
 diff --git a/agent/vault_store.py b/agent/vault_store.py
-index 148407018..e9117a767 100644
+index 351dbc4ff..8893b9e74 100644
 --- a/agent/vault_store.py
 +++ b/agent/vault_store.py
 @@ -59,6 +59,9 @@ REQUIRED_FIELDS = {"payment": ("card_number", "exp_month", "exp_year", "cvc"),
@@ -104,7 +103,7 @@ index 148407018..e9117a767 100644
          return out
  
  
-@@ -597,6 +610,7 @@ class VaultStore:
+@@ -606,6 +619,7 @@ class VaultStore:
          label: str,
          secret: dict[str, Any],
          origin: Optional[str] = None,
@@ -112,7 +111,7 @@ index 148407018..e9117a767 100644
      ) -> VaultItemMeta:
          """Add an item. ``secret`` is the sensitive payload (encrypted at rest).
  
-@@ -605,9 +619,10 @@ class VaultStore:
+@@ -614,9 +628,10 @@ class VaultStore:
          identifier fields are NOT secret — they are moved into item metadata
          (the agent may see and type the identifier itself); only
          ``password`` stays in the encrypted secret payload. ``payment`` and
@@ -125,7 +124,7 @@ index 148407018..e9117a767 100644
          item_id = f"vault_{uuid.uuid4().hex[:12]}"
          record = {
              "id": item_id,
-@@ -627,6 +642,7 @@ class VaultStore:
+@@ -636,6 +651,7 @@ class VaultStore:
          *,
          label: Optional[str] = None,
          origin: Optional[str] = None,
@@ -133,7 +132,7 @@ index 148407018..e9117a767 100644
          secret: Optional[dict[str, Any]] = None,
          expected_revision: int | None = None,
      ) -> VaultItemMeta:
-@@ -638,7 +654,8 @@ class VaultStore:
+@@ -647,7 +663,8 @@ class VaultStore:
          (``otp_secret``, ``address_line2``, ...); the merged item is re-validated exactly as
          ``add_item`` validates a new one, so a required field can never end up empty. ``id``,
          ``kind`` and ``created_at`` never change; the write is one read-modify-write under the
@@ -143,7 +142,7 @@ index 148407018..e9117a767 100644
          """
          if secret is not None and not isinstance(secret, dict):
              raise VaultError("secret must be an object")
-@@ -665,13 +682,20 @@ class VaultStore:
+@@ -674,13 +691,20 @@ class VaultStore:
                          merged.pop(key, None)
                  else:
                      merged[key] = value
@@ -165,7 +164,7 @@ index 148407018..e9117a767 100644
              items[index] = updated
              self._write_all(items)
          return self._meta(updated)
-@@ -688,6 +712,27 @@ class VaultStore:
+@@ -697,6 +721,27 @@ class VaultStore:
          except Exception:
              return False
  
@@ -193,7 +192,7 @@ index 148407018..e9117a767 100644
      def remove_item(self, item_id: str) -> bool:
          with self._locked():
              items = self._read_all()
-@@ -725,12 +770,16 @@ class VaultStore:
+@@ -734,12 +779,16 @@ class VaultStore:
  
      @staticmethod
      def _validated(
@@ -212,7 +211,7 @@ index 148407018..e9117a767 100644
          label = (label or "").strip()
          if not label:
              raise VaultError("label is required")
-@@ -767,6 +816,7 @@ class VaultStore:
+@@ -776,6 +825,7 @@ class VaultStore:
          return {
              "label": label,
              "origin": norm_origin,
@@ -220,7 +219,7 @@ index 148407018..e9117a767 100644
              "identifier_type": identifier_type,
              "identifier": identifier,
              "secret": dict(secret),
-@@ -785,6 +835,10 @@ class VaultStore:
+@@ -794,6 +844,10 @@ class VaultStore:
              identifier_type=rec.get("identifier_type") if identifier else None,
              identifier=identifier or None,
              has_otp=bool((rec.get("secret") or {}).get("otp_secret")),
@@ -232,43 +231,43 @@ index 148407018..e9117a767 100644
  
  
 diff --git a/approval/prompt.py b/approval/prompt.py
-index 7d74e1976..464516785 100644
+index 7baf75ddf..99095e4a2 100644
 --- a/approval/prompt.py
 +++ b/approval/prompt.py
-@@ -315,7 +315,7 @@ def _remembered_consent(session_key: str, choice, remember_key: str | None, unre
- def request_elicitation_consent(message: str, description: str, *,
+@@ -326,7 +326,7 @@ def request_elicitation_consent(message: str, description: str, *,
                                  timeout_seconds: int | None = None,
                                  surface: str = "mcp-elicitation", title: str = "Confirm this action?",
--                                remember_key: str | None = None) -> str:
-+                                remember_key: str | None = None, details: dict | None = None) -> str:
+                                 remember_key: str | None = None,
+-                                ended: Callable[[], bool] | None = None) -> str:
++                                ended: Callable[[], bool] | None = None, details: dict | None = None) -> str:
      """Route an MCP elicitation request to the surface owning the active session:
      gateway sessions through ``_await_gateway_decision``, CLI/TUI through
      ``prompt_dangerous_approval``. Always fails closed: a missing notify_cb in a
-@@ -325,7 +325,9 @@ def request_elicitation_consent(message: str, description: str, *,
+@@ -340,7 +340,9 @@ def request_elicitation_consent(message: str, description: str, *,
  
-     Without *remember_key* the consent covers one call, so every surface offers only
-     once/deny. With it, the session and always choices are offered and recorded under
--    that approval key; the caller checks ``approval.gate.is_approved`` before asking."""
-+    that approval key; the caller checks ``approval.gate.is_approved`` before asking.
+     *ended* marks a form written by a server, asked for as long as its call lasts: it is always its own
+     gateway prompt, never answered through another request's, expires once *ended* turns true, and is
+-    rendered as prose. Other callers' text can hold a command, which a card shows verbatim or not at all."""
++    rendered as prose. Other callers' text can hold a command, which a card shows verbatim or not at all.
 +
 +    *details* (never a secret) goes to an app along with the words, for a card that shows what is asked."""
      from approval import gate as _a
      try:
          session_key = _ctx.get_current_session_key()
-@@ -357,7 +359,7 @@ def request_elicitation_consent(message: str, description: str, *,
+@@ -372,7 +374,7 @@ def request_elicitation_consent(message: str, description: str, *,
              return "decline"
          try:
              decision = _gw._await_gateway_decision(
--                session_key, notify_cb, {"command": message, "description": description,
-+                session_key, notify_cb, {**(details or {}), "command": message, "description": description,
+-                session_key, notify_cb, {"command": message, "description": description, "title": title,
++                session_key, notify_cb, {**(details or {}), "command": message, "description": description, "title": title,
                                           "pattern_key": "mcp_elicitation",
                                           "pattern_keys": ["mcp_elicitation"],
-                                          "allow_session": scoped, "allow_permanent": scoped}, surface=surface)
+                                          "allow_session": scoped, "allow_permanent": scoped,
 diff --git a/browser/supervisor.py b/browser/supervisor.py
-index 1886bd6de..d294e7ebe 100644
+index ca7b17256..f908dc0a5 100644
 --- a/browser/supervisor.py
 +++ b/browser/supervisor.py
-@@ -354,12 +354,50 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+@@ -356,6 +356,44 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
              return _fail(f"Input.insertText failed: {response['error']}")
          return {"ok": True}
  
@@ -310,17 +309,19 @@ index 1886bd6de..d294e7ebe 100644
 +            return _fail(str(details.get("text") or "JavaScript exception"))
 +        return {"ok": True, "result": result.get("result", {}).get("value")}
 +
-     def set_driven_target(self, target_id: Optional[str]) -> None:
-         """Record the CDP target the task's browser_exec session drives (None: unknown)."""
-         with self._state_lock:
-             self._driven_target_id = target_id
+     @property
+     def has_driven_page(self) -> bool:
+         """Whether this task recorded the tab it drives (``set_driven_target``): a supervisor attached on
+@@ -378,7 +416,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+             self._has_driven_page = True
+         _touch_activity(self.task_id)
  
 -    def focus_page(self, origin: str | tuple[str, ...], *, accept: Optional[str] = None,
 +    def focus_page(self, origin: str | tuple[str, ...], *, accept: Optional[str] = None, sole: bool = False,
                     timeout: float = 10.0) -> dict[str, Any]:
          """Re-attach the supervisor's page session to an open page target on ``origin``
          (``scheme://host[:port]``, or a tuple of them for an item saved for several sites). The
-@@ -369,7 +407,9 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+@@ -388,7 +426,9 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
          one. When the tab browser_exec drives (``set_driven_target``) is on one of the origins it is the
          only candidate, probe or not: on a shared CDP browser another matching tab can be another
          session's or a stale one, and that holds across all the origins at once (a tab on the first
@@ -331,7 +332,7 @@ index 1886bd6de..d294e7ebe 100644
          ``{"ok": True, "url", "session_id"}`` (the session it attached, for the caller to pin) or
          ``{"ok": False, "error"}``; on failure the previous session stays."""
          wanted = (origin,) if isinstance(origin, str) else tuple(origin)
-@@ -404,6 +444,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+@@ -434,6 +474,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                  # Focus our own tab even before its form renders (the fill then finds no field) rather
                  # than let the probe fall through to another session's tab on the same origin.
                  candidates, probe = own, None
@@ -339,8 +340,8 @@ index 1886bd6de..d294e7ebe 100644
              for target_id, url in candidates:
                  sid = await _attach(target_id)
                  if probe:
-@@ -412,6 +453,16 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
-                     if not probed.get("result", {}).get("result", {}).get("value"):
+@@ -443,6 +484,17 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
+                         self._page_sessions.pop(sid, None)
                          await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
                          continue
 +                found.append((sid, url))
@@ -348,6 +349,7 @@ index 1886bd6de..d294e7ebe 100644
 +                    break
 +            origins = sorted({normalize_origin(url) for _, url in found})
 +            for sid, _ in found[1:] if len(origins) == 1 else found:
++                self._page_sessions.pop(sid, None)
 +                await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
 +            if len(origins) > 1:
 +                return {**_fail(f"the expected form is open on {len(origins)} sites"), "origins": origins}
@@ -357,10 +359,10 @@ index 1886bd6de..d294e7ebe 100644
                      self._page_session_id = sid
                  return {"ok": True, "url": url, "session_id": sid}
 diff --git a/browser/supervisor_frames.py b/browser/supervisor_frames.py
-index 64884fcb4..eed0138d9 100644
+index dd6b8e9ef..598476672 100644
 --- a/browser/supervisor_frames.py
 +++ b/browser/supervisor_frames.py
-@@ -19,6 +19,8 @@ logger = logging.getLogger("browser.supervisor")
+@@ -28,6 +28,8 @@ logger = logging.getLogger("browser.supervisor")
  # Snapshot caps for frame_tree — keep payloads bounded on ad-heavy pages.
  FRAME_TREE_MAX_ENTRIES = 30
  FRAME_TREE_MAX_OOPIF_DEPTH = 2
@@ -369,7 +371,7 @@ index 64884fcb4..eed0138d9 100644
  
  _AUTO_ATTACH_PARAMS = {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}
  
-@@ -133,6 +135,42 @@ class FrameTrackingMixin:
+@@ -196,6 +198,42 @@ class FrameTrackingMixin:
              self._frames.update({fid: replace(f, cdp_session_id=None) for fid, f in self._frames.items()
                                   if f.cdp_session_id == sid})
  
@@ -413,10 +415,10 @@ index 64884fcb4..eed0138d9 100644
          """Capped frame_tree payload (must hold state lock). Top frame = one with
          no parent, preferring oopif=False; BFS from it, capped by
 diff --git a/gateway/session_ancillary.py b/gateway/session_ancillary.py
-index 19137fcbb..98bf52767 100644
+index 978bde179..6fe279913 100644
 --- a/gateway/session_ancillary.py
 +++ b/gateway/session_ancillary.py
-@@ -304,7 +304,8 @@ async def approvals(connection, ref, params, *, ack=False):
+@@ -305,7 +305,8 @@ async def approvals(connection, ref, params, *, ack=False):
                             'description': prompt['description'], 'choices': list(prompt['choices']),
                             'allow_permanent': 'always' in prompt['choices'],
                             **({'kind': prompt['approval_kind']} if 'approval_kind' in prompt else {}),
@@ -427,20 +429,20 @@ index 19137fcbb..98bf52767 100644
  
  
 diff --git a/gateway/session_pending_controls.py b/gateway/session_pending_controls.py
-index 90b186c09..64bb7c1c5 100644
+index 9d3760feb..502285722 100644
 --- a/gateway/session_pending_controls.py
 +++ b/gateway/session_pending_controls.py
-@@ -74,6 +74,8 @@ class PendingControls:
-                 prompt['why'] = _redact_approval_command(data['why'])
-             if (effect := redact_effect(data.get('effect'))) is not None:
+@@ -83,6 +83,8 @@ class PendingControls:
                  prompt['effect'] = effect
+             if data.get('file_diff'):  # a file write's change, redacted where it was built (files/guards.py)
+                 prompt['file_diff'] = deepcopy(data['file_diff'])
 +            if isinstance(data.get('payment'), dict):  # a saved card, and the page it's for (tools/browser_vault_tool.py)
 +                prompt['payment'] = dict(data['payment'])
              if 'edit' in data:
                  prompt['edit'] = deepcopy(data['edit'])
-                 prompt['choices'] = ['once', 'deny']
+                 if data.get('edit_changes'):
 diff --git a/hermes_cli/vault.py b/hermes_cli/vault.py
-index d93663937..1539be46e 100644
+index 43972ab2b..155f5dac9 100644
 --- a/hermes_cli/vault.py
 +++ b/hermes_cli/vault.py
 @@ -132,7 +132,8 @@ def _cmd_list(args) -> None:
@@ -499,7 +501,7 @@ index c676a1e3c..56c9910e6 100644
      return {"success": False, "error_type": "origin_mismatch",
              "error": (f"Refused: the saved item changed before the fill and no longer binds {page_origin}. "
 diff --git a/tools/browser_vault_tool.py b/tools/browser_vault_tool.py
-index 9228f3ce9..6146d2ee5 100644
+index c91f20829..0e7ae8608 100644
 --- a/tools/browser_vault_tool.py
 +++ b/tools/browser_vault_tool.py
 @@ -20,6 +20,9 @@ paid per request) and available wherever a browser is. Its actions:
@@ -512,7 +514,7 @@ index 9228f3ce9..6146d2ee5 100644
  - ``enter_code`` → a one-time code for the current page: minted from a saved
    login's authenticator key (same origin binding as ``fill``, checked before
    the code is generated) or typed by the user into their surface's prompt.
-@@ -37,14 +40,16 @@ import logging
+@@ -37,15 +40,17 @@ import logging
  import time
  from contextlib import contextmanager
  from contextvars import ContextVar
@@ -523,6 +525,7 @@ index 9228f3ce9..6146d2ee5 100644
  
  from agent.browser_page_backend import BrowserBackend, PageValue, is_page_value
  from agent.vault_store import normalize_origin
+ from browser import session_cdp
 -from tools.browser_vault_context import plugin_errors_as_refusal, saved_origins, snapshot_refusal, write_backend_code
 +from tools.browser_vault_context import (binds, for_any_site, plugin_errors_as_refusal, saved_origins, secure_origin,
 +                                         snapshot_refusal, write_backend_code)
@@ -532,7 +535,7 @@ index 9228f3ce9..6146d2ee5 100644
      from browser.supervisor import CDPSupervisor
  
  logger = logging.getLogger(__name__)
-@@ -107,6 +112,9 @@ class _Pin:
+@@ -108,6 +113,9 @@ class _Pin:
  # the operation never inspected. None = no operation is running.
  _fill_pin: ContextVar[Optional[_Pin]] = ContextVar("vault_fill_pin", default=None)
  
@@ -542,7 +545,7 @@ index 9228f3ce9..6146d2ee5 100644
  _MOVED = {"success": False, "error_type": "supervisor_required",
            "error": "The browser moved to another tab or is reconnecting since the page origin was checked. "
                     "Nothing was written; retry in a moment."}
-@@ -170,7 +178,25 @@ def _holds_checked_session(task_id: str, checked: Optional[str]) -> bool:
+@@ -171,7 +179,25 @@ def _holds_checked_session(task_id: str, checked: Optional[str]) -> bool:
  
  
  @contextmanager
@@ -569,7 +572,7 @@ index 9228f3ce9..6146d2ee5 100644
      """Remove the stamps of the inspection ``nonce`` on every exit of the operation that made them.
  
      Each operation stamps under its own attribute name, so nothing else ever removes them, and a
-@@ -184,7 +210,9 @@ def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
+@@ -185,7 +211,9 @@ def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
      try:
          yield
      finally:
@@ -580,7 +583,7 @@ index 9228f3ce9..6146d2ee5 100644
  
  
  @contextmanager
-@@ -238,7 +266,7 @@ def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
+@@ -239,7 +267,7 @@ def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
      if supervisor is None:
          return {"success": False, "error": "no supervised browser session for this task; open the page with "
                                             "browser_exec first"}
@@ -589,7 +592,7 @@ index 9228f3ce9..6146d2ee5 100644
      if sup.get("ok"):
          return {"success": True, "result": sup.get("result")}
      return {"success": False, "error": str(sup.get("error") or "evaluate failed")}
-@@ -308,7 +336,7 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
+@@ -311,7 +339,7 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
          return _page_eval(page, task_id, expression, secret=True)
      assert supervisor is not None
      try:
@@ -598,7 +601,7 @@ index 9228f3ce9..6146d2ee5 100644
      except Exception as exc:  # health: allow BLE001 -- its text can quote the expression, i.e. the secret
          logger.debug("vault fill: secret-bearing evaluate raised %s", type(exc).__name__)
          return {"success": False, "error_type": "eval_failed",
-@@ -379,10 +407,19 @@ def _deep_probe(selector: str, *, rendered: bool = True) -> str:
+@@ -382,10 +410,19 @@ def _deep_probe(selector: str, *, rendered: bool = True) -> str:
              + json.dumps(selector) + ", " + shown + ")")
  
  
@@ -619,7 +622,7 @@ index 9228f3ce9..6146d2ee5 100644
      "address": _deep_probe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]"),
  }
  # Input.insertText types into whatever holds focus, and a frame on the page (another origin, its own
-@@ -415,6 +452,20 @@ def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str)
+@@ -418,6 +455,20 @@ def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str)
      return _CheckedPage(normalize_origin(str(focused.get("url") or "")), focused.get("session_id"))
  
  
@@ -640,7 +643,7 @@ index 9228f3ce9..6146d2ee5 100644
  def _current_page_check(task_id: str) -> Optional[_CheckedPage]:
      """The current page's origin, read on the channel current now (the plugin page, or the session the
      supervisor holds) and returned with it. The read is pinned to that channel, so a reconnect or a
-@@ -457,20 +508,28 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
+@@ -460,20 +511,28 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
      """The origin guard every fill of a stored secret (password, one-time code, card, address) passes
      BEFORE the backend resolves any value: the checked page (origin + the session it was checked on)
      when its origin is one of the item's saved origins, else the refusal to return. Manager items may
@@ -673,7 +676,7 @@ index 9228f3ce9..6146d2ee5 100644
          return {"success": False, "error_type": "origin_mismatch",
                  "error": (f"Refused: current page origin ({page.origin}) does not match the vault item's bound "
                            f"origin(s) ({', '.join(allowed)}). Vault fills only run on the exact origin(s) the "
-@@ -504,7 +563,9 @@ def browser_vault_list() -> str:
+@@ -507,7 +566,9 @@ def browser_vault_list() -> str:
              continue
          for meta in metas:
              entry = {"handle": meta.id, "backend": backend.name, "label": meta.label, "kind": meta.kind,
@@ -684,15 +687,17 @@ index 9228f3ce9..6146d2ee5 100644
              if len(meta.allowed_origins) > 1:
                  entry["allowed_origins"] = list(meta.allowed_origins)
              if meta.has_otp or backend.needs_unlock:
-@@ -778,17 +839,17 @@ def browser_vault_fill(handle: str, task_id: Optional[str] = None, *, with_ident
-     page = _bound_page_origin(effective_task_id, meta, meta.kind)
-     if isinstance(page, dict):
-         return json.dumps(page)
--    if meta.kind == "payment" and not _confirm_payment_fill(meta.label, page.origin):
--        return json.dumps({"success": False, "error_type": "payment_declined",
--                           "error": "The user did not confirm filling this payment card. Do not retry; ask them instead."})
-+    if meta.kind == "payment" and (refusal := _ask_to_pay(effective_task_id, meta, page)) is not None:
-+        return json.dumps(refusal)
+@@ -794,18 +855,18 @@ def browser_vault_fill(handle: str, task_id: Optional[str] = None, *, with_ident
+         # health: allow PLC0415 -- the lifecycle module is heavy and only a blocking prompt needs the pin
+         from browser.session_lifecycle import pin_session_activity
+         with pin_session_activity(effective_task_id):  # an unanswered card confirmation is not idle
+-            confirmed = _confirm_payment_fill(meta.label, page.origin)
+-        if not confirmed:
+-            return json.dumps({"success": False, "error_type": "payment_declined",
+-                               "error": "The user did not confirm filling this payment card. Do not retry; ask them instead."})
++            refusal = _ask_to_pay(effective_task_id, meta, page)
++        if refusal is not None:
++            return json.dumps(refusal)
  
      with backend.fill_context(), _pinned_page_session(effective_task_id, page) as unpinned:
          refusal = unpinned or snapshot_refusal(backend, handle, meta, page.origin)
@@ -707,7 +712,7 @@ index 9228f3ce9..6146d2ee5 100644
  
  
  def _identifier_fill(classified: list, raw_controls: list[dict[str, Any]],
-@@ -1142,6 +1203,114 @@ def _read_back(task_id: str, fills: list[dict[str, Any]], nonce: str, page_origi
+@@ -1159,6 +1220,114 @@ def _read_back(task_id: str, fills: list[dict[str, Any]], nonce: str, page_origi
      return {"success": True, "landed": landed}
  
  
@@ -822,7 +827,7 @@ index 9228f3ce9..6146d2ee5 100644
  def _card_secrets(secret: dict[str, Any]) -> list[str]:
      """What's secret of a card: its number, as saved and in the groups a checkout shows it in, and its
      code (umbrel: patch-umbrel-card-values)."""
-@@ -1153,10 +1322,10 @@ def _card_secrets(secret: dict[str, Any]) -> list[str]:
+@@ -1170,10 +1339,10 @@ def _card_secrets(secret: dict[str, Any]) -> list[str]:
  
  
  def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, effective_task_id: str,
@@ -835,7 +840,7 @@ index 9228f3ce9..6146d2ee5 100644
      from agent.redact import register_vault_redaction_value
      from agent.vault_login_classifier import (
          ClassifiedLoginControl,
-@@ -1197,6 +1366,9 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+@@ -1214,6 +1383,9 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
          result = classify(control)
          if result is not None:
              classified.append(result)
@@ -845,7 +850,7 @@ index 9228f3ce9..6146d2ee5 100644
      if not classified:
          return json.dumps({"success": False, "error": f"No {meta.kind} form fields were found on the current page."})
  
-@@ -1251,11 +1423,13 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+@@ -1268,11 +1440,13 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
          if not typed.get("ok"):
              return json.dumps({k: v for k, v in typed.items() if k != "ok"})
      else:
@@ -861,7 +866,7 @@ index 9228f3ce9..6146d2ee5 100644
      if not checked.get("success"):
          return json.dumps(checked)
      landed = int(checked["landed"])
-@@ -1270,6 +1444,10 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
+@@ -1287,6 +1461,10 @@ def _fill_bound_page(backend: Any, handle: str, meta: Any, page_origin: str, eff
          out["next"] = _login_next(meta, identifier_filled=bool(identifier_fill))
      if meta.kind != "login":
          out["fields"] = sorted(f["token"] for f in fills)  # which controls were targeted, never the values
@@ -872,7 +877,7 @@ index 9228f3ce9..6146d2ee5 100644
      return json.dumps(out)
  
  
-@@ -1282,17 +1460,34 @@ def _login_next(meta: Any, *, identifier_filled: bool) -> str:
+@@ -1299,17 +1477,34 @@ def _login_next(meta: Any, *, identifier_filled: bool) -> str:
              "this handle" + (" (a code will be generated automatically)." if meta.has_otp else "."))
  
  
@@ -912,7 +917,7 @@ index 9228f3ce9..6146d2ee5 100644
  
  
  # ---------------------------------------------------------------------------
-@@ -1307,7 +1502,7 @@ BROWSER_VAULT_SCHEMA: dict[str, Any] = {
+@@ -1324,7 +1519,7 @@ BROWSER_VAULT_SCHEMA: dict[str, Any] = {
          "Actions: list (call first: saved logins/cards/addresses as handles; locked password managers appear "
          "under `locked`); fill (handle: a login writes the identifier and the password, card fields after the "
          "user confirms, address fields; refused unless the page "
@@ -922,20 +927,21 @@ index 9228f3ce9..6146d2ee5 100644
          "authenticator key or asked of the user; no_code_field means approve on their device); unlock (backend: "
          "ask the user to unlock 1Password/Bitwarden). Never type, ask for or repeat a password, card number, CVC "
 diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
-index 95caa9c11..99de15075 100644
+index 713c2526a..1cdcd6590 100644
 --- a/tui_gateway/contracts/canonical_sessions.py
 +++ b/tui_gateway/contracts/canonical_sessions.py
-@@ -7,7 +7,7 @@ from typing import Literal
+@@ -7,7 +7,8 @@ from typing import Literal
  from pydantic import Field, RootModel
  
  from .base import JsonValue, Params, Result
--from .common import ApprovalJob, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
-+from .common import ApprovalJob, ApprovalPayment, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
+-from .common import ApprovalFileDiff, ApprovalJob, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
++from .common import (ApprovalFileDiff, ApprovalJob, ApprovalPayment, CanonicalClientIdentity, ProfileParams,
++                     TranscriptMessage, VoiceAside)
  from .connectors_operation import ConnectionRequestPayload
  from .sessions import OpenRequestEntry, TodoState
  from .canonical import (AdmissionStatus, CanonicalClientLabel, CanonicalSessionRef, PromptResponseResult,
-@@ -136,6 +136,7 @@ class CanonicalPendingPrompt(Result):
-     edit: dict[str, JsonValue] | None = None
+@@ -144,6 +145,7 @@ class CanonicalPendingPrompt(Result):
+     edit_changes: list[list[str | None]] | None = None
      # A batched schedule card's jobs ({index, name, summary}); ``include`` on the answer names those kept.
      jobs: list[ApprovalJob] | None = None
 +    payment: ApprovalPayment | None = None
@@ -943,10 +949,10 @@ index 95caa9c11..99de15075 100644
      multi_select: bool | None = None
      # Local viewer turns: the seconds the gateway waits before it gives up on this prompt.
 diff --git a/tui_gateway/contracts/common.py b/tui_gateway/contracts/common.py
-index 3e4e1e443..b69b59245 100644
+index d911a630b..588580904 100644
 --- a/tui_gateway/contracts/common.py
 +++ b/tui_gateway/contracts/common.py
-@@ -261,6 +261,18 @@ class ApprovalJob(Result):
+@@ -262,6 +262,18 @@ class ApprovalJob(Result):
      summary: str = ""
  
  
@@ -965,7 +971,7 @@ index 3e4e1e443..b69b59245 100644
  class ApprovalBoundaryMounts(OpenModel):
      """What the command's backend can see on disk: ``host``/``device`` (everything there), ``listed``
      (``paths``: container-side targets only) or ``unknown``."""
-@@ -309,6 +321,7 @@ class PendingApproval(OpenModel):
+@@ -319,6 +331,7 @@ class PendingApproval(OpenModel):
      tool_name: str | None = None
      kind: str | None = None  # ApprovalKind value; absent = command
      jobs: list[ApprovalJob] | None = None  # a batched schedule card's jobs
@@ -974,10 +980,10 @@ index 3e4e1e443..b69b59245 100644
      boundary: ApprovalBoundary | None = None  # approval/boundary.py facts for that backend
      why: str | None = None
 diff --git a/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py b/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
-index 6f7c0f583..a31682c60 100644
+index b216521fe..90847c2b4 100644
 --- a/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
 +++ b/tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py
-@@ -468,6 +468,13 @@ class VaultKind(WireEnum):
+@@ -480,6 +480,13 @@ class VaultKind(WireEnum):
      address = "address"
  
  
@@ -991,7 +997,7 @@ index 6f7c0f583..a31682c60 100644
  class VaultItem(Result):
      """Metadata-only view (``VaultItemMeta.to_dict`` + ``backend``); never a secret."""
  
-@@ -481,11 +488,14 @@ class VaultItem(Result):
+@@ -493,11 +500,14 @@ class VaultItem(Result):
      has_otp: bool | None = None
      allowed_origins: list[str] | None = None
      revision: int | None = None
@@ -1006,7 +1012,7 @@ index 6f7c0f583..a31682c60 100644
  
  
  method("vault.list", params=ProfileParams, result=VaultListResult,
-@@ -578,6 +588,7 @@ class VaultAddParams(ProfileParams):
+@@ -590,6 +600,7 @@ class VaultAddParams(ProfileParams):
      kind: VaultKind | None = None
      label: str | None = None
      origin: str | None = None
@@ -1014,7 +1020,7 @@ index 6f7c0f583..a31682c60 100644
      secret: dict[str, JsonValue] | None = None
  
  
-@@ -600,6 +611,7 @@ class VaultUpdateParams(ProfileParams):
+@@ -612,6 +623,7 @@ class VaultUpdateParams(ProfileParams):
      expected_revision: int | None = None
      label: str | None = None
      origin: str | None = None
@@ -1023,19 +1029,19 @@ index 6f7c0f583..a31682c60 100644
  
  
 diff --git a/tui_gateway/contracts/server_requests.py b/tui_gateway/contracts/server_requests.py
-index 71be88b40..5091a91e1 100644
+index 20df2a2d8..78a1b5be2 100644
 --- a/tui_gateway/contracts/server_requests.py
 +++ b/tui_gateway/contracts/server_requests.py
 @@ -14,7 +14,7 @@ from pydantic import Field, model_validator
  from tools.tour_presets import TourPreset
  
  from .base import JsonValue, Params, Payload, Result, WireEnum
--from .common import ApprovalBoundary, ApprovalJob, RuleProposal
-+from .common import ApprovalBoundary, ApprovalJob, ApprovalPayment, RuleProposal
+-from .common import ApprovalBoundary, ApprovalFileDiff, ApprovalJob, RuleProposal
++from .common import ApprovalBoundary, ApprovalFileDiff, ApprovalJob, ApprovalPayment, RuleProposal
  from .registry import event, server_request
  
  
-@@ -239,6 +239,7 @@ class ApprovalRequestParams(ServerRequestParams):
+@@ -241,6 +241,7 @@ class ApprovalRequestParams(ServerRequestParams):
      host: str | None = None
      label: str | None = None
      risk: str | None = None

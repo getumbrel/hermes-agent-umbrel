@@ -49,6 +49,15 @@ class LateSteer(unittest.TestCase):
         self.assertIsNone(agent._pending_steer)
         self.assertFalse(agent._turn_user_intervened)
 
+    def test_a_correction_is_turned_away_then_too(self):
+        # While a tool runs, a correction goes into the same buffer.
+        agent = make_agent()
+        agent._executing_tools = True
+        self.assertTrue(agent.redirect("Make it Tuesday"))
+        self.assertEqual(agent._drain_leftover_steer(), "Make it Tuesday")
+        self.assertFalse(agent.redirect("No, Wednesday"))
+        self.assertIsNone(agent._pending_steer)
+
     def test_a_queued_message_the_gateway_hands_over_is_kept_as_upstream_keeps_it(self):
         agent = make_agent()
         agent._drain_leftover_steer()
@@ -76,7 +85,7 @@ class LateSteer(unittest.TestCase):
         agent = make_agent()
         agent._drain_leftover_steer()
         authority = SimpleNamespace(
-            profile_id="default", sessions={}, adopted={}, delivered_stops={}, pending_stops={},
+            profile_id="default", sessions={}, adopted={}, delivered_stops={}, pending_stops={}, _worker_returned={},
             pending_steers={"local-1": (2, [("And a window seat", None, None)])},
         )
         SessionAuthority.adopt_agent(authority, "local-1", 2, agent)

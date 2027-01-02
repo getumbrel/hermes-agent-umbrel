@@ -1,6 +1,7 @@
 """Hermes's ``murmur`` voice: one TTS provider and one STT provider that use the language's pair of
 models (catalog.PAIRS) once it's downloaded, and Hermes's own Piper and Whisper (baked into the
-image) until then. Switching over needs nobody: the first sentence after a download finishes is
+image) until then; from 1.1.3 Hermes hears with a TinyASR of its own where it can, and "Whisper"
+here is either. Switching over needs nobody: the first sentence after a download finishes is
 already spoken by the new model.
 
 Each sentence goes to the voice that fits what's written, so an agent set to English can say a

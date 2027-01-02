@@ -1,8 +1,8 @@
 # Hermes Agent on Umbrel
 # Thin Umbrel context layer on the official Hermes Agent image
 
-# To update: docker buildx imagetools inspect nousresearch/hermes-agent:v1.1.1
-FROM nousresearch/hermes-agent:v1.1.1@sha256:ddd4943cdf27b97202d3d045490bc4413cddfffd7d91ba7b04f06964b977ec6f
+# To update: docker buildx imagetools inspect nousresearch/hermes-agent:v1.1.3
+FROM nousresearch/hermes-agent:v1.1.3@sha256:321d1f195d57d4662b7a3677216017ee38ca0fd461e5a01ac2ccb5cac0545527
 
 USER root
 
@@ -15,25 +15,28 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers && \
     rm -rf /var/lib/apt/lists/*
 
-# Voice out of the box: bake Hermes' own [voice] extra (faster-whisper, the
-# "Local Whisper" speech-to-text provider), [piper] extra (Piper text to speech)
-# and [tts-premium] extra (ElevenLabs' SDK, which its voices can't speak
-# without) into the image's environment. Installed on demand, each lands in a
-# new copy of the whole environment under /opt/data and only loads after a
-# restart. Add exactly the versions Hermes' uv.lock pins, with Hermes' own uv,
-# leaving everything upstream baked untouched. Then record them in the shipped
-# selection like upstream's --record-selection, so later on-demand installs
-# keep them. Models aren't baked: Hermes downloads the Whisper model and Piper
-# voice into /opt/data on first use.
+# Voice out of the box: bake Hermes' own [voice] extra, [whisper] extra
+# (faster-whisper), [piper] extra (Piper text to speech) and [tts-premium] extra
+# (ElevenLabs' SDK, which its voices can't speak without) into the image's
+# environment. Upstream bakes them too, but for [whisper]: since 1.1.3 its own
+# TinyASR hears by default. Whisper still hears the languages TinyASR can't
+# write, and for who picked it, and murmur-voice runs on what comes with it
+# (PyAV, and the model that tells speech from silence). Installed on demand,
+# each lands in a new copy of the whole environment under /opt/data and only
+# loads after a restart. Add exactly the versions Hermes' uv.lock pins, with
+# Hermes' own uv, leaving everything upstream baked untouched. Then record them
+# in the shipped selection like upstream's --record-selection, so later
+# on-demand installs keep them. Models aren't baked: Hermes downloads TinyASR's,
+# Whisper's and the Piper voice into /opt/data on first use.
 RUN set -eu; \
     uv="$(python3 -c 'import pm; print(pm.uv_launcher("uv"))')"; \
     UV_PROJECT_ENVIRONMENT=/opt/hermes/.venv "$uv" sync --frozen --inexact --no-cache \
         --compile-bytecode --no-install-project --python /opt/hermes/.venv/bin/python \
-        --extra voice --extra piper --extra tts-premium; \
+        --extra voice --extra whisper --extra piper --extra tts-premium; \
     python3 -c 'from pathlib import Path; from pm.build_env import _record_selection; \
         from pm.lock import Facts; from pm.paths import facts_path; \
         shipped = Facts(facts_path()).get("venv")["extras"]; \
-        _record_selection(Path("/opt/hermes"), [*shipped, "voice", "piper", "tts-premium"])'; \
+        _record_selection(Path("/opt/hermes"), [*shipped, "voice", "whisper", "piper", "tts-premium"])'; \
     chmod 0644 /opt/hermes/tools/facts.json; \
     rm -f /opt/hermes/.venv/.lock
 
@@ -55,7 +58,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-gpu-jobs.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-gpu-jobs.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-search-links.py /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -110,9 +113,8 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-wake-word.py && rm /app/patch
 # limit), not the memory installed, so small Umbrels don't OOM on a 256K window.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-memory.py && rm /app/patch-umbrel-local-memory.py
 # Give each request to a local model the whole window, so chats running at once wait their turn
-# instead of failing, and keep the chats waiting their turn in the RAM that's free. Read llama.cpp's
-# refusal when a chat outgrows its window, so the chat is summarized instead of refused again.
-# Drop it once upstream does all three (see the file).
+# instead of failing, and keep the chats waiting their turn in the RAM that's free.
+# Drop it once upstream does both (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-window.py && rm /app/patch-umbrel-local-window.py
 # Let a local model reuse what it has already read: the same tools before and after it loads, so
 # a chat doesn't read the agent's ~13K-token start again (minutes on a CPU or integrated graphics).
@@ -160,35 +162,18 @@ RUN git -C /opt/hermes apply /app/patch-umbrel-any-site-cards.patch && rm /app/p
 # went unanswered until the person sent something else.
 # Drop it once upstream no longer holds a nudge that arrives as a reply ends.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-late-steer.py && rm /app/patch-umbrel-late-steer.py
-# Keep a stop with the thread it was meant for: a routine removed while it ran left its stop behind
-# on a thread that had ended, and a later step of any agent's, on a new thread given that thread's
-# number, failed at once ("MCP call interrupted: user sent a new message").
-# Drop it once upstream keeps a stop with its thread.
-RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-thread-interrupts.py && rm /app/patch-umbrel-thread-interrupts.py
-# Keep a wake a wake once Hermes summarizes a long chat: the gateway replayed the chat to the agent
-# without its messages' marks and notes, a summary saved the messages it kept again from that copy,
-# and a wake it folded the summary into lost its mark on every read. A helpers-back wake read as a
-# message the person sent, its raw report shown, and its helpers never came back; reactions and a
-# group room's task names went with the notes.
-# Drop it once upstream's gateway replay keeps display_kind and display_metadata (gateway/run.py,
-# _build_replay_entry) and its summary projections keep a wake's kind (see the file for the issue).
+# Keep a wake a wake once Hermes summarizes a long chat: where it folds the summary into the wake,
+# every way of reading the chat back dropped the wake's mark. A helpers-back wake read as a message
+# the person sent, its raw report shown, and its helpers never came back.
+# Drop it once upstream's summary projections keep a wake's kind (see the file for the pull request).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-folded-wakes.py && rm /app/patch-umbrel-folded-wakes.py
 # Say what a file shared in a group is called: agents there read it under a short name of Hermes's,
 # with nothing of its own. Drop it once upstream names it (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-group-file-names.py && rm /app/patch-umbrel-group-file-names.py
-# Keep an OpenAI voice speaking after 6 January 2027, when OpenAI shuts down its text-to-speech models:
-# once it turns one away, Hermes reads over the Realtime API instead. Upstream's own fix, before its release.
-# Drop it once a release has https://github.com/NousResearch/hermes-agent/pull/175660.
-RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-openai-speech.py && rm /app/patch-umbrel-openai-speech.py
 # Give an agent search results it can open: Brave Search encrypts where its results lead, and an agent
 # searching with no key of its own was handed those links as they are. Drop it once the ddgs that Hermes
 # pins leaves Brave out or can read its links (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-search-links.py && rm /app/patch-umbrel-search-links.py
-# Keep Hermes from waiting for itself: when a chat's first reply had failed, the clean-up of the thread that
-# would have named the chat could wait for a lock its own thread held. Every chat of every agent then stood
-# still until Hermes was restarted. Upstream's own fix, before its release.
-# Drop it once a release has https://github.com/NousResearch/hermes-agent/pull/177822.
-RUN git -C /opt/hermes apply /app/patch-umbrel-store-lock.patch && rm /app/patch-umbrel-store-lock.patch
 RUN chmod +x /app/bootstrap-umbrel-context.sh /etc/cont-init.d/50-umbrel-context /etc/cont-init.d/55-umbrel-webapp /etc/cont-init.d/40-umbrel-gpu \
     /etc/cont-init.d/45-umbrel-browser /etc/cont-init.d/46-umbrel-local-models
 

@@ -33,7 +33,7 @@ CHANGES = (
         '<meta name="color-scheme" content="light dark">'
         '<p style="margin-top: 40vh; text-align: center; font: 1rem system-ui">'
         f'<a href="{escape(address)}">Continue to the app</a>',
-        headers={**_NO_STORE, "Referrer-Policy": "no-referrer", "Refresh": f"0; url={address}"})
+        headers={**_PAGE_HEADERS, "Referrer-Policy": "no-referrer", "Refresh": f"0; url={address}"})
 
 
 @router.get("/auth/callback", name="auth_callback")

@@ -1,7 +1,7 @@
 """A wake is still the wake it was once Hermes has summarized its chat, wherever the chat is read back.
 
 Runs on the patched image's Python, like the plugin suite: Hermes's real store and display
-projections, on copies and carriers built the way agent/context_compressor.py keeps a message and
+projections, on copies and carriers built the way agent/compaction/context_compressor.py keeps a message and
 folds a summary into the first one it keeps. A developer environment without Hermes skips these.
 """
 
@@ -12,7 +12,7 @@ import warnings
 from pathlib import Path
 
 if importlib.util.find_spec("hermes_cli") is not None:
-    from agent import compaction_display
+    from agent.compaction.ui import display
     from agent.message_metadata import PERSISTENCE_ONLY_MESSAGE_FIELDS
     from gateway.run import _build_gateway_agent_history
     from persistence.sqlite.conversation._store.messages import archive_and_compact
@@ -49,7 +49,7 @@ def carrier(shown, **extra):
 
 
 def fold(kept, leading=True):
-    """*kept* with the summary folded in, as agent/context_compressor.py's _merge_summary_into_tail_row does it:
+    """*kept* with the summary folded in, as the compressor's _merge_summary_into_tail_row does it:
     ahead of it, or after it behind the delimiter."""
     summary = f"{SUMMARY_PREFIX}\n## Goal\nDinner\n\n{_SUMMARY_END_MARKER}"
     words = kept["content"]
@@ -62,7 +62,7 @@ def fold(kept, leading=True):
 class FoldedWakes(unittest.TestCase):
     def test_both_projections_keep_a_wake_a_wake(self):
         wake = carrier(REPORT, display_kind="async_delegation_complete", display_metadata=NOTES)
-        for project in (compaction_display.project_compaction_message_for_display,
+        for project in (display.project_compaction_message_for_display,
                         turns.project_compaction_message_for_display):
             shown = project(wake)
             self.assertEqual(shown["display_kind"], "async_delegation_complete")
@@ -70,11 +70,11 @@ class FoldedWakes(unittest.TestCase):
 
     def test_every_kind_hermes_writes_stays(self):
         for kind in ("process_complete", "internal_notification", "auto_continue", "model_switch", "content_refused"):
-            shown = compaction_display.project_compaction_message_for_display(carrier("A note", display_kind=kind))
+            shown = display.project_compaction_message_for_display(carrier("A note", display_kind=kind))
             self.assertEqual(shown["display_kind"], kind)
 
     def test_the_legacy_hidden_wrapper_still_shows_the_ask_it_carries(self):
-        for project in (compaction_display.project_compaction_message_for_display,
+        for project in (display.project_compaction_message_for_display,
                         turns.project_compaction_message_for_display):
             shown = project(carrier("Book it", display_kind="hidden"))
             self.assertEqual(shown["content"], "Book it")

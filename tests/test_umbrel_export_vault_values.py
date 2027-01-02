@@ -42,6 +42,16 @@ class ExportAfterVaultFill(unittest.TestCase):
         self.assertNotIn("Ada", model_output)
         self.assertNotIn("2030", model_output)
 
+    def test_an_agents_settings_keep_their_values_too(self):
+        # Hermes scrubs config.yaml field by field, on a path of its own.
+        path = self.root / "config.yaml"
+        original = "display:\n  hue: 120\n  greeting: Good evening, Ada\nbirthday: 12 May 2030\n"
+        path.write_text(original)
+        _scrub_export_secrets(self.root)
+        self.assertEqual(path.read_text(), original)
+        # And what goes to the model is scrubbed again once the export is done.
+        self.assertNotIn("Ada", redact.redact_sensitive_text(original, force=True))
+
     def test_export_still_masks_api_keys_and_secret_envelopes(self):
         key = "sk-" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ" * 2
         path = self.root / "config.json"
