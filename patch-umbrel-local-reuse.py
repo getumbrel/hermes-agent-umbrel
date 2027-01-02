@@ -125,29 +125,43 @@ def keep_slot(post, model_id: str, *, holds_chat: bool, timeout_s: int = 120) ->
             saving.unlink()
 
 
-def restore_slot(base: str, api_key: str, model_id: str, timeout_s: int = 600) -> urllib.error.HTTPError | None:
+def _router_error(exc: Exception) -> str:
+    """What the router said went wrong, in its own words. (Umbrel patch)"""
+    try:
+        with exc:
+            return json.loads(exc.read(8192))["error"]["message"]
+    except Exception:
+        return str(exc)
+
+
+def restore_slot(base: str, api_key: str, model_id: str, timeout_s: int = 600) -> str | None:
     """Before a model's first request since it left memory, give it back what it had read, so the
     request reads only what's new. Taken once: the next request finds nothing. The router loads
-    the model for this, as it would for the request. (Umbrel patch)"""
+    the model for this, as it would for the request, and its error is returned if it can't.
+    (Umbrel patch)"""
     name = slot_file(model_id)
     if name is None:
-        return
+        return None
     kept = slots_dir() / name
     taken = kept.with_name(kept.name + ".taken")
     try:
         os.replace(kept, taken)
     except OSError:
-        return  # nothing kept, or another request took it
+        return None  # nothing kept, or another request took it
     try:
         result = _slot_post(base, api_key)(
             "/slots/0?action=restore", {"model": model_id, "filename": taken.name}, timeout_s)
         logger.info("%s took back the %s tokens it had read (%.1fs)", model_id,
                     result.get("n_restored"), (result.get("timings") or {}).get("restore_ms", 0) / 1000)
+        return None
     except Exception as exc:
-        logger.info("%s couldn't restore its slot: %s", model_id, exc)
-        # A restore can be the request that loads the model. Let the caller check a load failure.
-        if isinstance(exc, urllib.error.HTTPError):
-            return exc
+        error = _router_error(exc)
+        logger.info("%s couldn't restore its slot: %s", model_id, error)
+        if error in (f"model name={model_id} failed to load", f"model name={model_id} is not running"):
+            # Nothing read it, so it's still good once the model loads.
+            with suppress(OSError):
+                os.replace(taken, kept)
+        return error
     finally:
         with suppress(OSError):
             taken.unlink()
@@ -212,9 +226,10 @@ LOCAL_RESTORE = '''def _managed_router(base_url: object) -> tuple[str, str] | No
     return root
 
 
-def restore_kept_slot(agent, model: object) -> urllib.error.HTTPError | None:
+def restore_kept_slot(agent, model: object) -> str | None:
     """Before a request to the managed server, give its model back what it had read before it
-    was last unloaded or stopped (supervisor.restore_slot). Never breaks the request. (Umbrel patch)"""
+    was last unloaded or stopped (supervisor.restore_slot). Never breaks the request: what went
+    wrong is returned. (Umbrel patch)"""
     try:
         from hermes_cli.local_runtime.supervisor import restore_slot
 

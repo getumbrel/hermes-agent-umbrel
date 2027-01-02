@@ -119,7 +119,8 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-window.py && rm /app/pa
 # Let a local model reuse what it has already read: the same tools before and after it loads, so
 # a chat doesn't read the agent's ~13K-token start again (minutes on a CPU or integrated graphics).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-reuse.py && rm /app/patch-umbrel-local-reuse.py
-# Keep the projector in RAM when weights spill and stop retrying loads that exhaust graphics memory.
+# Keep the projector in RAM when weights spill. Give a model that fails to load one more try, on the
+# processor, then say why instead of loading it over and over for five minutes.
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-load.py && rm /app/patch-umbrel-local-load.py
 # Load models through mmap on the Vulkan build (AMD and Intel graphics). Hermes asks for direct I/O,
 # which Linux refuses there, and on ZFS llama.cpp then reads past its buffer: a model didn't load on

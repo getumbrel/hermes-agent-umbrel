@@ -143,7 +143,17 @@ Murmur's model suggestions read the same free memory (`/api/local-models/hardwar
 
 On a discrete card, Hermes can use `override-tensor` to put selected weights in system RAM. The vision projector loads after the text model and its context, when the card may have too little memory left. `patch-umbrel-local-load.py` adds `mmproj-offload = false` only when a preset has both `override-tensor` and `mmproj`. This preserves Hermes's tensor placement and runs the projector on the CPU. The projector uses system RAM and may take longer to process images.
 
-For a failed chat load, the patch checks the managed router's error and the newly started child's CUDA allocation failure in `llama-server.log`. When both match, Hermes ends the reply with `local_model_out_of_memory` before a retry can start another child. Check the router's error and log format on llama.cpp upgrades. Tests live in `tests/test_umbrel_local_load.py`.
+## A local model that won't load
+
+When a model fails to load, llama.cpp's router answers a chat with `model name=… failed to load`. Hermes takes that for a service that's down for a moment, so it loads the model 18 times over about five minutes, then gives up with advice on providers. `patch-umbrel-local-load.py` makes it:
+
+- write the errors the engine logged for that load to Hermes's own log, so they're in `docker logs`. Without it they're only in `/opt/data/logs/llama-server.log`;
+- load the model once more, kept off the graphics chip (`device = none` in its preset). llama.cpp's Vulkan build refuses a chip without 16-bit storage, such as Intel graphics from before 2015, and then no model loads on that machine, though the processor can run one. The model stays off the chip until Hermes next starts its model server, which gives the chip another try. On a discrete card, only a model that fits in the free RAM moves. Moving a model ends any load of it another chat was waiting for. The router answers that chat with the same error or `model name=… is not running`, and the chat asks again;
+- if that fails too, put the model back on the chip and end the reply with `local_model_load_failed`, or hand it to the backup model where there is one.
+
+A card that ran out of memory isn't tried again: when the newly started child logged a CUDA allocation failure, the reply ends at once, with `local_model_out_of_memory`.
+
+Check the router's error, its log format and Hermes's own retries on every bump. Tests live in `tests/test_umbrel_local_load.py`.
 
 ## The window local models run with
 

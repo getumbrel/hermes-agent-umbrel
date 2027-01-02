@@ -61,6 +61,7 @@ class Router(BaseHTTPRequestHandler):
 
     loaded = True
     fail_save = False
+    cant_load = ""
     holds = b"what the model read"  # what its one slot holds
     slot_dir: Path
     calls: list
@@ -116,6 +117,8 @@ class Router(BaseHTTPRequestHandler):
                 return self.send(200, {"id_slot": 0, "filename": filename, "n_saved": 13000,
                                        "n_written": 19, "timings": {"save_ms": 1500.0}})
             if action == "restore":
+                if cls.cant_load:
+                    return self.send(500, {"error": {"code": 500, "message": cls.cant_load}})
                 cls.loaded = True
                 read = (cls.slot_dir / filename).read_bytes()
                 cls.calls.append(("read", read))
@@ -161,7 +164,7 @@ class WhatItReadSurvivesAnUnload(unittest.TestCase):
         agent = mock.Mock(base_url=f"{base or self.base}/v1")
         with mock.patch("hermes_cli.local_runtime.endpoint.managed_root",
                         return_value=(self.base, self.sup.api_key)):
-            restore_kept_slot(agent, MODEL)
+            return restore_kept_slot(agent, MODEL)
 
     def keep_before_title(self):
         with mock.patch("hermes_cli.local_runtime.endpoint.managed_root",
@@ -189,6 +192,17 @@ class WhatItReadSurvivesAnUnload(unittest.TestCase):
         self.router.calls.clear()
         self.ask()
         self.assertEqual(self.router.calls, [])
+
+    def test_a_model_that_couldnt_load_takes_it_back_once_it_can(self):
+        self.unload_idle()
+        # Or the router stopped the load, to start it another way.
+        for why in (f"model name={MODEL} failed to load", f"model name={MODEL} is not running"):
+            self.router.cant_load = why
+            self.assertEqual(self.ask(), why)
+            self.assertEqual(self.kept(), [supervisor.slot_file(MODEL)])
+        self.router.cant_load = ""
+        self.assertIsNone(self.ask())
+        self.assertEqual(self.router.calls[-1], ("read", b"what the model read"))
 
     def test_a_replaced_model_file_never_starts_from_what_the_old_one_read(self):
         self.unload_idle()
