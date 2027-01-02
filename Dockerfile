@@ -55,7 +55,7 @@ RUN apt-get update && \
 # Bundle Umbrel-managed context in the image. Hermes enables the runtime plugin
 # and external skill directory from config.yaml at startup; the files themselves
 # stay outside /opt/data so the agent cannot edit managed instructions.
-COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-intel-graphics.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
+COPY bootstrap-umbrel-context.sh render-umbrel-context.py umbrel-webapp-config.py patch-umbrel-update-message.py patch-umbrel-webapp-page.py patch-umbrel-wake-word.py patch-umbrel-local-memory.py patch-umbrel-local-window.py patch-umbrel-local-reuse.py patch-umbrel-local-load.py patch-umbrel-load-mode.py patch-umbrel-local-delete.py patch-umbrel-gpu-jobs.py patch-umbrel-cuda-12.py patch-umbrel-better-engine.py patch-umbrel-export-vault-values.py patch-umbrel-card-values.py patch-umbrel-any-site-cards.patch patch-umbrel-late-steer.py patch-umbrel-thread-interrupts.py patch-umbrel-folded-wakes.py patch-umbrel-expired-signin.py patch-umbrel-app-signin.py patch-umbrel-group-file-names.py patch-umbrel-openai-speech.py patch-umbrel-search-links.py patch-umbrel-store-lock.patch /app/
 COPY umbrel-context-cont-init.sh /etc/cont-init.d/50-umbrel-context
 COPY umbrel-webapp-cont-init.sh /etc/cont-init.d/55-umbrel-webapp
 COPY umbrel-gpu-cont-init.sh /etc/cont-init.d/40-umbrel-gpu
@@ -128,9 +128,13 @@ RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-load-mode.py && rm /app/patch
 # 1.4 GB, and what the model had read of a chat stayed as well.
 # Drop it once upstream fixes https://github.com/NousResearch/hermes-agent/issues/180186 (see the file).
 RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-local-delete.py && rm /app/patch-umbrel-local-delete.py
-# Keep each GPU job on Intel's integrated graphics under the 20 s its driver allows: past that the
-# job is cut off and the model reads garbage ("!#!#!#") once a prompt is a few thousand tokens long.
-RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-intel-graphics.py && rm /app/patch-umbrel-intel-graphics.py
+# Keep each GPU job shorter than the graphics driver allows: 20 s on Intel's integrated graphics, and
+# 2 s on AMD since Linux 6.19. Past that the job is cut off: on Intel the model reads garbage
+# ("!#!#!#") once a prompt is a few thousand tokens long, and on AMD the reply never comes. And put no
+# more than 16 operations in a job, where llama.cpp packs up to 100.
+# Drop both once upstream bounds how long a job takes (see the file).
+ENV GGML_VK_MAX_NODES_PER_SUBMIT=16
+RUN /opt/hermes/.venv/bin/python /app/patch-umbrel-gpu-jobs.py && rm /app/patch-umbrel-gpu-jobs.py
 # Run local models on CUDA on GTX 16 and RTX 20 cards: x64 Linux installs llama.cpp's CUDA 12.8
 # build, which their driver can load (umbrelOS's supports CUDA 13.2), where the 13.5 build Hermes pins
 # needs a 13.5 driver for them and Hermes fell back to the integrated graphics or the CPU.

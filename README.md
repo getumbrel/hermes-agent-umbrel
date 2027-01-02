@@ -155,6 +155,20 @@ Hermes runs local models through llama.cpp's router, each with the window Hermes
 
 It's carried until upstream reads that refusal and sizes the router's slots and Linux's prompt cache itself (related: [NousResearch/hermes-agent#108596](https://github.com/NousResearch/hermes-agent/issues/108596)): check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. Its tests are in `tests/test_umbrel_local_window.py`; the ones that read a router's windows now check upstream's fix.
 
+## How long a graphics chip works at once
+
+A graphics driver takes a job that runs too long for a hang, and cuts it off. Intel's gives a job 20 seconds on integrated graphics. AMD's gives it 2 seconds since Linux 6.19, where it was a minute until 6.17. A local model compares all it reads at once with the whole chat so far, and that is one job, so its jobs get longer as a chat does. Upstream reads 2,048 tokens at once on every chip. On Intel a model then answered with garbage past a few thousand tokens, and on AMD the driver reset the chip and the reply never came ([NousResearch/hermes-agent#160345](https://github.com/NousResearch/hermes-agent/issues/160345)). `patch-umbrel-gpu-jobs.py`:
+
+- has a model read fewer tokens at once (`ubatch-size`), as many as the chip gets through in the time its driver allows. That time is read from the kernel, and the chip's strength too;
+- stops the window where that would get so few that reading slows down, though never short of Hermes's 64K. On Intel's integrated graphics that's always 64K;
+- makes a large picture smaller where an AMD chip can't look at all of it in time: to 1.5 megapixels on a Radeon Vega 8, and not at all on a Radeon 780M.
+
+The image also has llama.cpp put no more than 16 operations in one job, where it packs up to 100 (`GGML_VK_MAX_NODES_PER_SUBMIT`).
+
+Given more time, an AMD chip reads more at once, up to what upstream has it read: with the kernel's `amdgpu.lockup_timeout=10000,60000,10000,10000` the 2 seconds are a minute again. NVIDIA, Apple, discrete Intel cards and the CPU keep upstream's settings.
+
+It's carried until Hermes or llama.cpp keeps its jobs short itself: check the release notes on every Hermes bump, and a bump that changes this code stops the image build at the patch. What was measured on each chip is in the file, and its tests are in `tests/test_umbrel_gpu_jobs.py`.
+
 ## A local model that's deleted
 
 Hermes deletes a model's own file and leaves what came to the disk with it. No app shows that, or can remove it:

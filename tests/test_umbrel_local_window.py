@@ -149,14 +149,15 @@ class LocalWindow(unittest.TestCase):
         self.assertEqual(cache_mib(256 << 20, **cpu), 1024)
 
 
-def write_gguf(path):
+def write_gguf(path, arch="llama", heads=4, head_size=16):
     """A minimal GGUF v3 header: a two-block llama with a 256K trained window."""
     def text(s):
         b = s.encode()
         return struct.pack("<Q", len(b)) + b
-    metadata = {"general.architecture": "llama", "llama.block_count": 2, "llama.context_length": TRAINED,
-                "llama.embedding_length": 64, "llama.attention.head_count": 4,
-                "llama.attention.head_count_kv": 4}
+    metadata = {"general.architecture": arch, f"{arch}.block_count": 2, f"{arch}.context_length": TRAINED,
+                f"{arch}.embedding_length": 64, f"{arch}.attention.head_count": heads,
+                f"{arch}.attention.head_count_kv": 4, f"{arch}.attention.key_length": head_size,
+                f"{arch}.attention.value_length": head_size}
     tensors = [("token_embd.weight", 64 * 64)] + [
         (f"blk.{i}.{name}.weight", 64 * 64) for i in range(2)
         for name in ("attn_q", "attn_k", "attn_v", "attn_output", "ffn_up", "ffn_down")]
